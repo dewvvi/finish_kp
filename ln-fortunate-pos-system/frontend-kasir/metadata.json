@@ -1,0 +1,6 @@
+{
+  "name": "Fortunate Coffe POS",
+  "description": "Aplikasi kasir & admin internal untuk monitoring meja real-time, pengelolaan pesanan QR Code, notifikasi suara, dan manajemen menu Fortunate Coffe Loving Nature.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

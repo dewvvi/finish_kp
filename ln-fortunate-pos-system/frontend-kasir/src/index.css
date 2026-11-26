@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #FAF5EE;
+    color: #2D1B0E;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle organic canvas background matching Fortunate Coffee Loving Nature */
+.loving-nature-canvas {
+  background:
+    radial-gradient(circle at 12% 88%, rgba(212, 228, 198, 0.55) 0%, rgba(250, 245, 238, 0) 48%),
+    radial-gradient(circle at 92% 14%, rgba(242, 229, 211, 0.7) 0%, rgba(250, 245, 238, 0) 52%),
+    linear-gradient(135deg, #FBF6EE 0%, #F7F0E6 55%, #F2EDE1 100%);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-sheet {
+    position: static !important;
+    background: #FFFFFF !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+}
