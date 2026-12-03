@@ -30,6 +30,7 @@ export interface OrderItem {
   image: string;
   note?: string;
   batchNumber?: number;
+  isPrinted?: boolean;
 }
 
 export interface Order {

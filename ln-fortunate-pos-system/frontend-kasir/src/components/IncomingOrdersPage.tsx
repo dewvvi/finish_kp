@@ -205,6 +205,11 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
             const showCheckbox = isPrintMode && !isDone;
             const isSelected = showCheckbox && selectedIds.includes(order.id);
             const totalQty = order.items.reduce((acc, item) => acc + item.quantity, 0);
+            const unprintedQty = order.items
+              .filter((item) => !item.isPrinted)
+              .reduce((acc, item) => acc + item.quantity, 0);
+            const hasAdditionalUnprinted =
+              !isDone && !isPrinted && (order.batchCount ?? 1) > 1 && unprintedQty > 0;
 
             return (
               <article
@@ -256,8 +261,15 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                         Meja {order.tableNumber}
                         {order.customerName ? ` · ${order.customerName}` : ''}
                       </h2>
-                      <div className="mt-1 text-[13px] font-extrabold text-[#2D1B0E] font-code">
-                        {order.id}
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[13px] font-extrabold text-[#2D1B0E] font-code">
+                          {order.id}
+                        </span>
+                        {hasAdditionalUnprinted && (
+                          <span className="rounded-md bg-[#FBE0AD] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[#5C3A05]">
+                            + Pesanan Tambahan
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -290,7 +302,11 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                 <div className="mt-6 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-sm font-medium text-[#3D2717] tabular-nums">
                     <Utensils className="w-4 h-4 text-[#2D1B0E]" />
-                    <span>{totalQty} Item</span>
+                    <span>
+                      {hasAdditionalUnprinted
+                        ? `+${unprintedQty} Item Baru (Total ${totalQty} Item)`
+                        : `${totalQty} Item`}
+                    </span>
                   </div>
 
                   <button

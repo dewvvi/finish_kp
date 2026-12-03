@@ -19,7 +19,7 @@ export interface MenuItem {
 }
 
 export type OrderStatus = 'Diproses' | 'Selesai';
-export type PaymentMethod = 'QRIS Kasir' | 'Tunai / Cash' | 'EDC Debit';
+export type PaymentMethod = 'QRIS Kasir' | 'Tunai / Cash';
 
 export interface OrderItem {
   id?: string;
@@ -30,6 +30,7 @@ export interface OrderItem {
   image: string;
   note?: string;
   batchNumber?: number;
+  isPrinted?: boolean;
 }
 
 export interface Order {

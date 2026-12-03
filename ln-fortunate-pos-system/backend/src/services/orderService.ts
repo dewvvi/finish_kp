@@ -41,6 +41,25 @@ interface OrderItemRow {
   quantity: number;
   image_snapshot: string;
   note: string;
+  is_printed?: boolean;
+}
+
+let columnCheckPromise: Promise<void> | null = null;
+
+function ensureOrderItemsPrintColumn(): Promise<void> {
+  if (!columnCheckPromise) {
+    columnCheckPromise = pool
+      .query(
+        `ALTER TABLE order_items
+         ADD COLUMN IF NOT EXISTS is_printed BOOLEAN NOT NULL DEFAULT FALSE`
+      )
+      .then(() => undefined)
+      .catch((err) => {
+        columnCheckPromise = null;
+        throw err;
+      });
+  }
+  return columnCheckPromise;
 }
 
 function hydrateOrder(row: OrderRow, itemRows: OrderItemRow[]): Order {
@@ -53,6 +72,7 @@ function hydrateOrder(row: OrderRow, itemRows: OrderItemRow[]): Order {
     image: ir.image_snapshot,
     note: ir.note || undefined,
     batchNumber: ir.batch_number,
+    isPrinted: Boolean(ir.is_printed),
   }));
 
   return {
@@ -75,6 +95,8 @@ function hydrateOrder(row: OrderRow, itemRows: OrderItemRow[]): Order {
 }
 
 export async function listOrders(limit = 200): Promise<Order[]> {
+  await ensureOrderItemsPrintColumn();
+
   const { rows: orderRows } = await pool.query<OrderRow>(
     `SELECT * FROM orders
      WHERE status <> 'Dibatalkan'
@@ -103,6 +125,8 @@ export async function listOrders(limit = 200): Promise<Order[]> {
 }
 
 export async function getOrderById(orderId: string): Promise<Order | null> {
+  await ensureOrderItemsPrintColumn();
+
   const { rows } = await pool.query<OrderRow>(
     `SELECT * FROM orders WHERE id = $1 LIMIT 1`,
     [orderId]
@@ -119,13 +143,11 @@ export async function getOrderById(orderId: string): Promise<Order | null> {
   return hydrateOrder(rows[0], itemRows);
 }
 
-/**
- * Mengambil nota aktif ('Diproses') yang terikat pada meja tertentu.
- * Digunakan saat customer melakukan scan ulang QR Code meja setelah menutup browser.
- */
 export async function getActiveOrderForTable(
   tableId: string
 ): Promise<{ order: Order; sessionToken: string } | null> {
+  await ensureOrderItemsPrintColumn();
+
   const { rows } = await pool.query<OrderRow>(
     `SELECT * FROM orders
      WHERE table_id = $1 AND status = 'Diproses'
@@ -147,11 +169,6 @@ export async function getActiveOrderForTable(
   };
 }
 
-/**
- * Membuat pesanan baru atau menambahkan item ke nota aktif yang sedang berjalan pada meja.
- * Menggunakan Row-Level Lock (`FOR UPDATE`) pada tabel `tables` serta PostgreSQL Partial Unique Index
- * sehingga request ganda/bersamaan mustahil menghasilkan nota aktif ganda.
- */
 export async function submitCustomerOrder(params: {
   tableIdentifier: string;
   qrToken: string;
@@ -177,11 +194,12 @@ export async function submitCustomerOrder(params: {
     });
   }
 
+  await ensureOrderItemsPrintColumn();
+
   return withTransaction(async (client) => {
     const normalizedNum = normalizeTableNumber(params.tableIdentifier);
     const code = toTableCode(normalizedNum);
 
-    // 1. Kunci baris meja agar tidak terjadi race condition saat dua request masuk bersamaan
     const tableRes = await client.query<{
       id: string;
       table_code: string;
@@ -216,7 +234,6 @@ export async function submitCustomerOrder(params: {
       );
     }
 
-    // Jika customer mengirim targetOrderId yang ternyata sudah Selesai/Lunas, tolak tegas
     if (params.targetOrderId) {
       const targetCheck = await client.query<{ status: string }>(
         `SELECT status FROM orders WHERE id = $1`,
@@ -232,7 +249,6 @@ export async function submitCustomerOrder(params: {
       }
     }
 
-    // 2. Validasi seluruh item menu dan ambil harga otoritatif dari PostgreSQL
     const menuIds = [...new Set(params.items.map((i) => i.menuId))];
     const menuRes = await client.query<{
       id: string;
@@ -287,7 +303,6 @@ export async function submitCustomerOrder(params: {
       );
     }
 
-    // 3. Cek apakah sudah ada nota aktif ('Diproses') untuk meja ini
     const activeOrderRes = await client.query<OrderRow>(
       `SELECT * FROM orders
        WHERE table_id = $1 AND status = 'Diproses'
@@ -304,7 +319,7 @@ export async function submitCustomerOrder(params: {
     let isNewOrder: boolean;
 
     if (activeOrderRes.rowCount && activeOrderRes.rowCount > 0) {
-      // CASE A: Tambahkan batch pesanan ke nota aktif yang sudah ada
+      // CASE A: Tambahkan batch pesanan ke nota aktif yang sudah ada (item lama tetap is_printed = TRUE)
       orderRow = activeOrderRes.rows[0];
       isNewOrder = false;
 
@@ -312,7 +327,6 @@ export async function submitCustomerOrder(params: {
         params.sessionToken &&
         !timingSafeEqualString(orderRow.session_token, params.sessionToken)
       ) {
-        // Tetap izinkan jika QR fisik meja valid, namun log peringatan keamanan
         console.warn(
           `[OrderService] Session token mismatch on table ${tableRow.table_number}, verified via physical table QR token.`
         );
@@ -323,8 +337,8 @@ export async function submitCustomerOrder(params: {
       for (const item of validatedItems) {
         await client.query(
           `INSERT INTO order_items
-            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)`,
           [
             orderRow.id,
             item.menuId,
@@ -402,8 +416,8 @@ export async function submitCustomerOrder(params: {
       for (const item of validatedItems) {
         await client.query(
           `INSERT INTO order_items
-            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note)
-           VALUES ($1, $2, 1, $3, $4, $5, $6, $7)`,
+            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
+           VALUES ($1, $2, 1, $3, $4, $5, $6, $7, FALSE)`,
           [
             orderRow.id,
             item.menuId,
@@ -417,7 +431,6 @@ export async function submitCustomerOrder(params: {
       }
     }
 
-    // 4. Pastikan status meja terkunci pada 'Sedang digunakan' & terhubung ke active_order_id
     const updatedTableRes = await client.query(
       `UPDATE tables
        SET status = 'Sedang digunakan',
@@ -452,13 +465,24 @@ export async function markOrdersPrinted(orderIds: string[]): Promise<Order[]> {
     });
   }
 
+  await ensureOrderItemsPrintColumn();
+
   const nowLabel = `${formatWibTime(new Date())} WIB`;
-  await pool.query(
-    `UPDATE orders
-     SET is_printed = TRUE, printed_at_label = $1, updated_at = NOW()
-     WHERE id = ANY($2::varchar[])`,
-    [nowLabel, orderIds]
-  );
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE orders
+       SET is_printed = TRUE, printed_at_label = $1, updated_at = NOW()
+       WHERE id = ANY($2::varchar[])`,
+      [nowLabel, orderIds]
+    );
+
+    await client.query(
+      `UPDATE order_items
+       SET is_printed = TRUE
+       WHERE order_id = ANY($1::varchar[]) AND is_printed = FALSE`,
+      [orderIds]
+    );
+  });
 
   const updated: Order[] = [];
   for (const id of orderIds) {

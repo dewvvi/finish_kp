@@ -389,48 +389,65 @@ export function App() {
         </main>
       </div>
 
-      {/* Real-Time New QR Order Notification Toast */}
-      {newOrderToast && (
-        <div className="fixed bottom-5 right-5 z-50 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[#E5B869] bg-white p-4 shadow-2xl no-print">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E5A93B] text-[#2D1B0E]">
-                <BellRing className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-sm font-extrabold text-[#2D1B0E]">
-                  Pesanan QR Baru — Meja {newOrderToast.tableNumber}
+      {/* Real-Time New & Additional QR Order Notification Toast */}
+      {newOrderToast && (() => {
+        const maxBatch = Math.max(
+          1,
+          newOrderToast.batchCount ?? 1,
+          ...newOrderToast.items.map((i) => i.batchNumber ?? 1)
+        );
+        const isAdditional = maxBatch > 1;
+        const latestBatchItems = isAdditional
+          ? newOrderToast.items.filter((i) => (i.batchNumber ?? 1) === maxBatch)
+          : newOrderToast.items;
+        const displayQty = (
+          latestBatchItems.length > 0 ? latestBatchItems : newOrderToast.items
+        ).reduce((s, i) => s + i.quantity, 0);
+
+        return (
+          <div className="fixed bottom-5 right-5 z-50 w-[350px] max-w-[calc(100vw-2rem)] rounded-2xl border-2 border-[#E5B869] bg-white p-4 shadow-2xl no-print">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E5A93B] text-[#2D1B0E]">
+                  <BellRing className="w-5 h-5" />
                 </div>
-                <div className="mt-0.5 text-xs text-[#7D6652] font-code">
-                  {newOrderToast.id} • {newOrderToast.items.reduce((s, i) => s + i.quantity, 0)} Item
+                <div>
+                  <div className="text-sm font-extrabold text-[#2D1B0E]">
+                    {isAdditional
+                      ? `Pesanan Tambahan (Batch #${maxBatch}) — Meja ${newOrderToast.tableNumber}`
+                      : `Pesanan QR Baru — Meja ${newOrderToast.tableNumber}`}
+                  </div>
+                  <div className="mt-0.5 text-xs text-[#7D6652] font-code">
+                    {newOrderToast.id} • +{displayQty} Item {isAdditional ? 'Tambahan' : 'Baru'}
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setNewOrderToast(null)}
+                className="rounded-full p-1 text-[#7D6652] hover:bg-[#F5EDE2] cursor-pointer"
+                aria-label="Tutup notifikasi"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setNewOrderToast(null)}
-              className="rounded-full p-1 text-[#7D6652] hover:bg-[#F5EDE2] cursor-pointer"
-              aria-label="Tutup notifikasi"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="mt-3 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderDetailOrigin('orders');
+                  setSelectedOrderId(newOrderToast.id);
+                  setActiveTab('orders');
+                  setNewOrderToast(null);
+                }}
+                className="rounded-full bg-[#6B4226] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#56331B] cursor-pointer"
+              >
+                Buka & Cetak Pesanan
+              </button>
+            </div>
           </div>
-          <div className="mt-3 flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                setOrderDetailOrigin('orders');
-                setSelectedOrderId(newOrderToast.id);
-                setActiveTab('orders');
-                setNewOrderToast(null);
-              }}
-              className="rounded-full bg-[#6B4226] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#56331B] cursor-pointer"
-            >
-              Buka Pesanan
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Offline Banner */}
       {!isOnline && (

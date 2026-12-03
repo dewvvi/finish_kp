@@ -73,76 +73,49 @@ export function usePOSRealtime({
         }));
         onOrderCreatedRef.current?.(event.payload.order);
         break;
-      case 'order:updated':
+      case 'order:updated': {
+        let isAdditionalOrder = false;
         setState((prev) => {
-          const exists = prev.orders.some((o) => o.id === event.payload.order.id);
-          const nextOrders = exists
+          const existingOrder = prev.orders.find(
+            (o) => o.id === event.payload.order.id
+          );
+          const prevQty = existingOrder
+            ? existingOrder.items.reduce((s, i) => s + i.quantity, 0)
+            : 0;
+          const nextQty = event.payload.order.items.reduce(
+            (s, i) => s + i.quantity,
+            0
+          );
+
+          isAdditionalOrder =
+            event.payload.order.status === 'Diproses' &&
+            Boolean(existingOrder) &&
+            nextQty > prevQty;
+
+          const normalizedOrder: Order = isAdditionalOrder
+            ? { ...event.payload.order, isPrinted: false }
+            : event.payload.order;
+
+          const nextOrders = existingOrder
             ? prev.orders.map((o) =>
-                o.id === event.payload.order.id ? event.payload.order : o
+                o.id === normalizedOrder.id ? normalizedOrder : o
               )
-            : [event.payload.order, ...prev.orders];
+            : [normalizedOrder, ...prev.orders];
+
           const nextTables = event.payload.table
             ? prev.tables.map((t) =>
                 t.number === event.payload.table!.number ? event.payload.table! : t
               )
             : prev.tables;
+
           return { ...prev, orders: nextOrders, tables: nextTables };
         });
+
         if (event.payload.order.status === 'Diproses') {
           onOrderCreatedRef.current?.(event.payload.order);
         }
         break;
-      case 'orders:printed':
-        setState((prev) => {
-          const map = new Map(event.payload.map((o) => [o.id, o]));
-          return {
-            ...prev,
-            orders: prev.orders.map((o) => map.get(o.id) ?? o),
-          };
-        });
-        break;
-      case 'table:created':
-        setState((prev) => ({
-          ...prev,
-          tables: [
-            ...prev.tables.filter((t) => t.number !== event.payload.number),
-            event.payload,
-          ].sort((a, b) => Number(a.number) - Number(b.number)),
-        }));
-        break;
-      case 'table:updated':
-        setState((prev) => ({
-          ...prev,
-          tables: prev.tables
-            .map((t) => (t.number === event.payload.number ? event.payload : t))
-            .sort((a, b) => Number(a.number) - Number(b.number)),
-        }));
-        break;
-      case 'table:deleted':
-        setState((prev) => ({
-          ...prev,
-          tables: prev.tables.filter((t) => t.number !== event.payload),
-        }));
-        break;
-      case 'menu:created':
-        setState((prev) => ({
-          ...prev,
-          menu: [...prev.menu, event.payload],
-        }));
-        break;
-      case 'menu:updated':
-        setState((prev) => ({
-          ...prev,
-          menu: prev.menu.map((m) =>
-            m.id === event.payload.id ? event.payload : m
-          ),
-        }));
-        break;
-      case 'menu:deleted':
-        setState((prev) => ({
-          ...prev,
-          menu: prev.menu.filter((m) => m.id !== event.payload),
-        }));
+      }
         break;
       case 'category:created':
         setState((prev) => ({

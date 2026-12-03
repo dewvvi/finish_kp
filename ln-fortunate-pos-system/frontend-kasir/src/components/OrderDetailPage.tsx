@@ -6,7 +6,6 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
-  CreditCard,
   Leaf,
   Printer,
   QrCode,
@@ -50,7 +49,6 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
   }> = [
     { id: 'Tunai / Cash', label: 'Tunai / Cash', icon: <Banknote className="w-5 h-5" /> },
     { id: 'QRIS Kasir', label: 'QRIS Kasir', icon: <QrCode className="w-5 h-5" /> },
-    { id: 'EDC Debit', label: 'EDC Debit', icon: <CreditCard className="w-5 h-5" /> },
   ];
 
   const handleConfirm = async () => {
@@ -266,7 +264,7 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
               <div className="text-xs font-bold text-[#2D1B0E] mb-2.5">
                 Pilih Metode Pembayaran di Kasir:
               </div>
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 gap-2.5">
                 {paymentOptions.map((option) => {
                   const active = selectedPayment === option.id;
                   return (
@@ -275,7 +273,7 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                       type="button"
                       disabled={isDone}
                       onClick={() => setSelectedPayment(option.id)}
-                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-3 text-[11px] font-bold transition cursor-pointer disabled:cursor-default ${
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-bold transition cursor-pointer disabled:cursor-default ${
                         active
                           ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
                           : 'border-[#E5D7C6] bg-[#FCF8F3] text-[#4A3220] hover:bg-[#F4EAE0]'
