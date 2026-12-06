@@ -2,33 +2,61 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Ban,
   Banknote,
   BookOpen,
   CheckCircle2,
   Clock,
   Leaf,
+  Minus,
+  Plus,
   Printer,
   QrCode,
   Receipt,
+  Trash2,
   UtensilsCrossed,
 } from 'lucide-react';
-import type { Order, PaymentMethod } from '../types/pos';
+import type {
+  CategoryItem,
+  MenuItem,
+  Order,
+  OrderItem,
+  PaymentMethod,
+} from '../types/pos';
+import { resolveMediaUrl } from '../services/api';
 import { formatRupiah } from '../utils/format';
+import { AddOrderItemsModal, CancelOrderModal } from './OrderModals';
 
 interface OrderDetailPageProps {
   order: Order;
+  menu: MenuItem[];
+  categories: CategoryItem[];
   origin?: 'orders' | 'tables';
   onBack: () => void;
   onConfirmPayment: (orderId: string, paymentMethod: PaymentMethod) => Promise<void>;
+  onModifyOrder: (
+    orderId: string,
+    payload: {
+      updateItems?: Array<{ itemId: string; quantity: number; note?: string }>;
+      removeItemIds?: string[];
+      addItems?: Array<{ menuId: string; quantity: number; note?: string }>;
+      note?: string;
+    }
+  ) => Promise<void>;
+  onCancelOrder: (orderId: string, reason?: string) => Promise<void>;
   onOpenOrderTicket: (order: Order) => void;
   onOpenReceipt: (order: Order) => void;
 }
 
 export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
   order,
+  menu,
+  categories,
   origin = 'orders',
   onBack,
   onConfirmPayment,
+  onModifyOrder,
+  onCancelOrder,
   onOpenOrderTicket,
   onOpenReceipt,
 }) => {
@@ -36,6 +64,9 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
     order.paymentMethod || 'Tunai / Cash'
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [updatingItemId, setUpdatingItemId] = useState<string | null>(null);
+  const [addItemsModalOpen, setAddItemsModalOpen] = useState(false);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
@@ -47,9 +78,9 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
     label: string;
     icon: React.ReactNode;
   }> = [
-    { id: 'Tunai / Cash', label: 'Tunai / Cash', icon: <Banknote className="w-5 h-5" /> },
-    { id: 'QRIS Kasir', label: 'QRIS Kasir', icon: <QrCode className="w-5 h-5" /> },
-  ];
+      { id: 'Tunai / Cash', label: 'Tunai / Cash', icon: <Banknote className="w-5 h-5" /> },
+      { id: 'QRIS Kasir', label: 'QRIS Kasir', icon: <QrCode className="w-5 h-5" /> },
+    ];
 
   const handleConfirm = async () => {
     setIsSubmitting(true);
@@ -60,6 +91,62 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengkonfirmasi pembayaran.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleChangeItemQty = async (item: OrderItem, delta: number) => {
+    const itemId = item.id !== undefined && item.id !== null ? String(item.id) : '';
+    if (!itemId || isDone) return;
+
+    const currentQty = Number(item.quantity) || 1;
+    const nextQty = currentQty + delta;
+
+    if (nextQty <= 0) {
+      await handleRemoveItem(item);
+      return;
+    }
+
+    setUpdatingItemId(itemId);
+    setErrorMsg(null);
+    try {
+      await onModifyOrder(order.id, {
+        updateItems: [{ itemId, quantity: nextQty }],
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memperbarui jumlah item.');
+    } finally {
+      setUpdatingItemId(null);
+    }
+  };
+
+  const handleRemoveItem = async (item: OrderItem) => {
+    if (!item.id || isDone) return;
+
+    if (order.items.length <= 1) {
+      setErrorMsg(
+        'Item terakhir tidak dapat dihapus. Gunakan tombol "Batalkan Pesanan" di bagian bawah kanan jika ingin membatalkan seluruh pesanan.'
+      );
+      return;
+    }
+
+    if (
+      !window.confirm(
+        `Hapus "${item.name}" (${item.quantity}x) dari pesanan Meja ${order.tableNumber}?`
+      )
+    ) {
+      return;
+    }
+
+    setUpdatingItemId(item.id);
+    setErrorMsg(null);
+    try {
+      await onModifyOrder(order.id, {
+        removeItemIds: [item.id],
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus menu dari pesanan.');
+    } finally {
+      setUpdatingItemId(null);
     }
   };
 
@@ -106,11 +193,10 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
-                  order.isPrinted
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold whitespace-nowrap ${order.isPrinted
                     ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E]'
                     : 'border-[#EDD39B] bg-[#FDF6EB] text-[#784A0A]'
-                }`}
+                  }`}
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>{order.isPrinted ? 'Sudah Dicetak' : 'Belum Dicetak'}</span>
@@ -132,27 +218,45 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
 
           {/* Daftar Menu Dipesan Card */}
           <div className="rounded-2xl border border-[#EAE0D3] bg-white px-6 py-5 shadow-[0_3px_12px_rgba(45,27,14,0.04)]">
-            <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-2.5">
                 <UtensilsCrossed className="w-4 h-4 text-[#5C381E]" />
                 <h2 className="text-base font-extrabold text-[#2D1B0E]">
                   Daftar Menu Dipesan
                 </h2>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5D7C6] bg-[#FAF4EC] px-3 py-1 text-xs font-bold text-[#5C381E] tabular-nums">
-                <Leaf className="w-3.5 h-3.5 text-[#16793E]" />
-                <span>{totalItemsQty} Hidangan</span>
-              </span>
+
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5D7C6] bg-[#FAF4EC] px-3 py-1.5 text-xs font-bold text-[#5C381E] tabular-nums">
+                  <Leaf className="w-3.5 h-3.5 text-[#16793E]" />
+                  <span>{totalItemsQty} Hidangan</span>
+                </span>
+
+                {!isDone && (
+                  <button
+                    type="button"
+                    onClick={() => setAddItemsModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#16793E] px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#126232] cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Menu</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Ordered Items List */}
+            {/* Ordered Items List with Editable Qty & Delete Controls */}
             <div className="space-y-3">
               {order.items.map((item, idx) => {
                 const lineTotal = item.price * item.quantity;
-                const imgBroken = failedImages[`${item.menuId}-${idx}`];
+                const itemKey = item.id || `${item.menuId}-${idx}`;
+                const imgBroken = failedImages[itemKey];
+                const itemIdStr = item.id !== undefined && item.id !== null ? String(item.id) : '';
+                const isBusy = Boolean(itemIdStr && updatingItemId === itemIdStr);
+
                 return (
                   <div
-                    key={`${item.menuId}-${idx}`}
+                    key={itemKey}
                     className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 rounded-xl border border-[#EDE3D6] bg-[#FCF8F3] px-4 py-3"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
@@ -161,13 +265,13 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                           <UtensilsCrossed className="w-5 h-5 text-[#8C7A68]" />
                         ) : (
                           <img
-                            src={item.image}
+                            src={resolveMediaUrl(item.image)}
                             alt={item.name}
                             referrerPolicy="no-referrer"
                             onError={() =>
                               setFailedImages((prev) => ({
                                 ...prev,
-                                [`${item.menuId}-${idx}`]: true,
+                                [itemKey]: true,
                               }))
                             }
                             className="h-full w-full object-cover"
@@ -181,16 +285,60 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                         <div className="mt-0.5 text-xs text-[#7D6652] tabular-nums">
                           {formatRupiah(item.price)} / porsi
                         </div>
+                        {item.note && (
+                          <div className="mt-0.5 text-[11px] italic text-[#8A6A4B] truncate">
+                            Catatan: {item.note}
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-4 ml-auto shrink-0">
-                      <span className="rounded-full border border-[#E2D4C3] bg-white px-3 py-1 text-xs font-semibold text-[#5C4938] tabular-nums">
-                        Qty: {item.quantity}
-                      </span>
-                      <div className="min-w-[86px] text-right text-sm font-extrabold text-[#2D1B0E] tabular-nums">
+                    <div className="flex items-center gap-3 ml-auto shrink-0">
+                      {!isDone && item.id ? (
+                        <div className="flex items-center gap-1.5 rounded-full border border-[#E2D4C3] bg-white px-2 py-1">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleChangeItemQty(item, -1)}
+                            title="Kurangi jumlah"
+                            className="flex h-6 w-6 items-center justify-center rounded-full text-[#3D2514] hover:bg-[#F5EDE2] disabled:opacity-40 cursor-pointer"
+                          >
+                            <Minus className="w-3.5 h-3.5 pointer-events-none" />
+                          </button>
+                          <span className="min-w-[22px] text-center text-xs font-extrabold text-[#2D1B0E] tabular-nums">
+                            {item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleChangeItemQty(item, 1)}
+                            title="Tambah jumlah"
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-[#6B4226] text-white hover:bg-[#56331B] disabled:opacity-40 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5 pointer-events-none" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="rounded-full border border-[#E2D4C3] bg-white px-3 py-1 text-xs font-semibold text-[#5C4938] tabular-nums">
+                          Qty: {item.quantity}
+                        </span>
+                      )}
+
+                      <div className="min-w-[82px] text-right text-sm font-extrabold text-[#2D1B0E] tabular-nums">
                         {formatRupiah(lineTotal)}
                       </div>
+
+                      {!isDone && item.id && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRemoveItem(item)}
+                          title={`Hapus ${item.name} dari pesanan`}
+                          className="rounded-lg p-1.5 text-[#9C5A4C] hover:bg-red-50 hover:text-red-700 disabled:opacity-40 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -217,7 +365,7 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
           </div>
         </div>
 
-        {/* Right Column: Payment Card */}
+        {/* Right Column: Payment & Cancellation Card */}
         <div className="xl:col-span-5">
           <div className="rounded-2xl border border-[#EAE0D3] bg-white p-6 shadow-[0_3px_14px_rgba(45,27,14,0.05)]">
             <div className="text-[11px] font-bold tracking-[0.08em] text-[#7D6652] uppercase mb-3">
@@ -273,11 +421,10 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                       type="button"
                       disabled={isDone}
                       onClick={() => setSelectedPayment(option.id)}
-                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-bold transition cursor-pointer disabled:cursor-default ${
-                        active
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-bold transition cursor-pointer disabled:cursor-default ${active
                           ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
                           : 'border-[#E5D7C6] bg-[#FCF8F3] text-[#4A3220] hover:bg-[#F4EAE0]'
-                      }`}
+                        }`}
                     >
                       {option.icon}
                       <span className="whitespace-nowrap">{option.label}</span>
@@ -329,10 +476,44 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                 <Printer className="w-4 h-4" />
                 <span>Cetak Struk Transaksi Kasir</span>
               </button>
+
+              {!isDone && (
+                <button
+                  type="button"
+                  onClick={() => setCancelModalOpen(true)}
+                  className="w-full flex items-center justify-center gap-2 rounded-full border border-red-200 bg-red-50/70 py-3 text-xs font-bold text-red-700 transition hover:bg-red-100 cursor-pointer"
+                >
+                  <Ban className="w-4 h-4" />
+                  <span>Batalkan Pesanan</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
+
+      {/* Add Menu Items Modal */}
+      <AddOrderItemsModal
+        isOpen={addItemsModalOpen}
+        order={order}
+        menu={menu}
+        categories={categories}
+        onClose={() => setAddItemsModalOpen(false)}
+        onAddItems={async (items) => {
+          await onModifyOrder(order.id, { addItems: items });
+        }}
+      />
+
+      {/* Cancel Order Confirmation Modal */}
+      <CancelOrderModal
+        isOpen={cancelModalOpen}
+        order={order}
+        onClose={() => setCancelModalOpen(false)}
+        onConfirmCancel={async (reason) => {
+          await onCancelOrder(order.id, reason);
+          onBack();
+        }}
+      />
     </section>
   );
 };

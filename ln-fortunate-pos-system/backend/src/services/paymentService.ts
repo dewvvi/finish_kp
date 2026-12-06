@@ -175,14 +175,14 @@ export async function confirmOrderPayment(params: {
 
     const tableRes = await client.query(
       `UPDATE tables
-       SET status = 'Menunggu Dibersihkan',
+       SET status = 'Tersedia',
            active_order_id = NULL,
-           cleaning_since = $1,
+           cleaning_since = NULL,
            updated_at = NOW()
-       WHERE id = $2
-         AND (active_order_id = $3 OR status = 'Sedang digunakan')
+       WHERE id = $1
+         AND (active_order_id = $2 OR status = 'Sedang digunakan')
        RETURNING *`,
-      [nowTime, orderRow.table_id, orderRow.id]
+      [orderRow.table_id, orderRow.id]
     );
 
     const hydratedOrder = await getOrderById(orderRow.id);

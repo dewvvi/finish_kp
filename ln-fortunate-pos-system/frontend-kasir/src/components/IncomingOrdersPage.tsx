@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Plus,
   Printer,
   Utensils,
   X,
@@ -15,6 +16,7 @@ interface IncomingOrdersPageProps {
   orders: Order[];
   onSelectOrder: (orderId: string) => void;
   onPrintSelectedOrders: (orders: Order[]) => void;
+  onOpenCreateOrder: () => void;
 }
 
 type OrderFilter = 'Diproses' | 'Selesai';
@@ -23,6 +25,7 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
   orders,
   onSelectOrder,
   onPrintSelectedOrders,
+  onOpenCreateOrder,
 }) => {
   const [filter, setFilter] = useState<OrderFilter>('Diproses');
   const [isPrintMode, setIsPrintMode] = useState(false);
@@ -39,7 +42,6 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
     [orders, filter]
   );
 
-  // Keep selectedIds valid and restricted to Diproses orders
   useEffect(() => {
     const validDiprosesIds = new Set(
       orders.filter((o) => o.status === 'Diproses').map((o) => o.id)
@@ -95,7 +97,7 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
 
   return (
     <section className="space-y-5">
-      {/* Top Row: Title & Subtitle on Left, Cetak Pesanan Button Alone on Top-Right */}
+      {/* Top Row: Title & Subtitle on Left, Input Pesanan Baru + Cetak Pesanan on Right */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex items-center gap-3">
@@ -107,21 +109,32 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
             </h1>
           </div>
           <p className="mt-1.5 text-sm text-[#7D6652]">
-            Pantau pesanan pelanggan yang masuk dari scan QR Meja secara realtime.
+            Pantau pesanan dari QR Meja maupun input langsung pesanan pelanggan per nomor meja.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pt-1">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0 sm:pt-1">
           {!isPrintMode ? (
-            <button
-              type="button"
-              disabled={counts.Diproses === 0}
-              onClick={handleEnterPrintMode}
-              className="inline-flex items-center gap-2 rounded-full bg-[#16793E] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#126232] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Cetak Pesanan</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onOpenCreateOrder}
+                className="inline-flex items-center gap-2 rounded-full bg-[#6B4226] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#56331B] cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Input Pesanan Baru</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={counts.Diproses === 0}
+                onClick={handleEnterPrintMode}
+                className="inline-flex items-center gap-2 rounded-full bg-[#16793E] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#126232] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Cetak Pesanan</span>
+              </button>
+            </>
           ) : (
             <>
               <button
@@ -158,7 +171,7 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
         </div>
       </div>
 
-      {/* Left-Aligned 2 Filter Tabs Directly Above Table Cards */}
+      {/* Filter Tabs */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -194,7 +207,7 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
             Belum ada pesanan pada kategori ini
           </h3>
           <p className="mt-1 text-sm text-[#7D6652]">
-            Pesanan baru dari scan QR meja pelanggan akan muncul otomatis di sini.
+            Pesanan baru dari QR meja maupun input kasir akan muncul otomatis di sini.
           </p>
         </div>
       ) : (
@@ -223,7 +236,6 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                     : 'border-[#EAE0D3] hover:border-[#D4C3AE]'
                 }`}
               >
-                {/* Top Row: Optional Checkbox (Diproses in print mode), Table Badge, Bold Order Code, Print Status, Time */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3.5 min-w-0">
                     {showCheckbox && (
@@ -280,7 +292,6 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                       <span>{order.createdAtLabel}</span>
                     </div>
 
-                    {/* Print Status Label */}
                     <span
                       className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${
                         isPrinted
@@ -298,7 +309,6 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                   </div>
                 </div>
 
-                {/* Bottom Row: Item Count + Lihat Detail CTA */}
                 <div className="mt-6 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-sm font-medium text-[#3D2717] tabular-nums">
                     <Utensils className="w-4 h-4 text-[#2D1B0E]" />

@@ -21,6 +21,7 @@ import {
   ReceiptModal,
 } from './components/Modals';
 import { OrderDetailPage } from './components/OrderDetailPage';
+import { CreateCashierOrderModal } from './components/OrderModals';
 import { Sidebar, type ActiveTab } from './components/Sidebar';
 import { TableQRModal } from './components/TableQRModal';
 import { TableStatusPage } from './components/TableStatusPage';
@@ -28,6 +29,7 @@ import { usePOSRealtime } from './hooks/usePOSRealtime';
 import type { MenuCategory, MenuItem, Order, TableInfo } from './types/pos';
 import { formatLiveWibDateTime } from './utils/format';
 import { playNewOrderChime, unlockAudioContext } from './utils/sound';
+import { SalesReportPage } from './components/SalesReportPage';
 
 export function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -43,6 +45,7 @@ export function App() {
   const [newOrderToast, setNewOrderToast] = useState<Order | null>(null);
 
   // Modals state
+  const [createOrderModalOpen, setCreateOrderModalOpen] = useState(false);
   const [menuModalOpen, setMenuModalOpen] = useState(false);
   const [editingMenuItem, setEditingMenuItem] = useState<MenuItem | null>(null);
   const [addTableModalOpen, setAddTableModalOpen] = useState(false);
@@ -93,6 +96,7 @@ export function App() {
     setMobileMenuOpen(false);
     setQrModalTableNumber(null);
     setEditingTable(null);
+    setCreateOrderModalOpen(false);
   }, []);
 
   const handleLogout = useCallback(async () => {
@@ -131,6 +135,9 @@ export function App() {
     isLoading,
     isConnected,
     error,
+    createCashierOrder,
+    modifyOrderItems,
+    cancelOrder,
     confirmPayment,
     markOrdersPrinted,
     addTable,
@@ -249,9 +256,8 @@ export function App() {
 
               <div className="inline-flex items-center gap-2 rounded-full border border-[#E6DACB] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3D2514] shadow-2xs">
                 <span
-                  className={`h-2 w-2 rounded-full ${
-                    isConnected ? 'bg-[#16A34A]' : 'bg-[#D97706]'
-                  }`}
+                  className={`h-2 w-2 rounded-full ${isConnected ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                    }`}
                 />
                 <span>
                   {isConnected ? 'Sistem POS & Kasir Aktif' : 'Menyambung Ulang...'}
@@ -273,11 +279,10 @@ export function App() {
                     ? 'Suara notifikasi order baru aktif (klik untuk tes / nonaktifkan)'
                     : 'Aktifkan suara notifikasi order baru'
                 }
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                  soundEnabled
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${soundEnabled
                     ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E] hover:bg-[#E1F7E9]'
                     : 'border-[#DFD2C3] bg-white text-[#7D6652] hover:bg-[#F7EBDD]'
-                }`}
+                  }`}
               >
                 {soundEnabled ? (
                   <Volume2 className="w-3.5 h-3.5" />
@@ -312,6 +317,8 @@ export function App() {
           ) : selectedOrder ? (
             <OrderDetailPage
               order={selectedOrder}
+              menu={menu}
+              categories={categories}
               origin={orderDetailOrigin}
               onBack={() => {
                 setSelectedOrderId(null);
@@ -319,6 +326,12 @@ export function App() {
               }}
               onConfirmPayment={async (orderId, method) => {
                 await confirmPayment(orderId, method);
+              }}
+              onModifyOrder={async (orderId, payload) => {
+                await modifyOrderItems(orderId, payload);
+              }}
+              onCancelOrder={async (orderId, reason) => {
+                await cancelOrder(orderId, reason);
               }}
               onOpenOrderTicket={(order) => setOrderTicketOrders([order])}
               onOpenReceipt={(order) => setReceiptOrder(order)}
@@ -331,6 +344,7 @@ export function App() {
                 setSelectedOrderId(id);
               }}
               onPrintSelectedOrders={(selected) => setOrderTicketOrders(selected)}
+              onOpenCreateOrder={() => setCreateOrderModalOpen(true)}
             />
           ) : activeTab === 'tables' ? (
             <TableStatusPage
@@ -367,6 +381,8 @@ export function App() {
                 await toggleMenu(id);
               }}
             />
+          ) : activeTab === 'reports' ? (
+            <SalesReportPage token={authToken} />
           ) : (
             <CategoryManagementPage
               categories={categories}
@@ -389,65 +405,48 @@ export function App() {
         </main>
       </div>
 
-      {/* Real-Time New & Additional QR Order Notification Toast */}
-      {newOrderToast && (() => {
-        const maxBatch = Math.max(
-          1,
-          newOrderToast.batchCount ?? 1,
-          ...newOrderToast.items.map((i) => i.batchNumber ?? 1)
-        );
-        const isAdditional = maxBatch > 1;
-        const latestBatchItems = isAdditional
-          ? newOrderToast.items.filter((i) => (i.batchNumber ?? 1) === maxBatch)
-          : newOrderToast.items;
-        const displayQty = (
-          latestBatchItems.length > 0 ? latestBatchItems : newOrderToast.items
-        ).reduce((s, i) => s + i.quantity, 0);
-
-        return (
-          <div className="fixed bottom-5 right-5 z-50 w-[350px] max-w-[calc(100vw-2rem)] rounded-2xl border-2 border-[#E5B869] bg-white p-4 shadow-2xl no-print">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E5A93B] text-[#2D1B0E]">
-                  <BellRing className="w-5 h-5" />
+      {/* Real-Time New QR Order Notification Toast */}
+      {newOrderToast && (
+        <div className="fixed bottom-5 right-5 z-50 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[#E5B869] bg-white p-4 shadow-2xl no-print">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E5A93B] text-[#2D1B0E]">
+                <BellRing className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm font-extrabold text-[#2D1B0E]">
+                  Pesanan Baru — Meja {newOrderToast.tableNumber}
                 </div>
-                <div>
-                  <div className="text-sm font-extrabold text-[#2D1B0E]">
-                    {isAdditional
-                      ? `Pesanan Tambahan (Batch #${maxBatch}) — Meja ${newOrderToast.tableNumber}`
-                      : `Pesanan QR Baru — Meja ${newOrderToast.tableNumber}`}
-                  </div>
-                  <div className="mt-0.5 text-xs text-[#7D6652] font-code">
-                    {newOrderToast.id} • +{displayQty} Item {isAdditional ? 'Tambahan' : 'Baru'}
-                  </div>
+                <div className="mt-0.5 text-xs text-[#7D6652] font-code">
+                  {newOrderToast.id} • {newOrderToast.items.reduce((s, i) => s + i.quantity, 0)} Item
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setNewOrderToast(null)}
-                className="rounded-full p-1 text-[#7D6652] hover:bg-[#F5EDE2] cursor-pointer"
-                aria-label="Tutup notifikasi"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
-            <div className="mt-3 flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  setOrderDetailOrigin('orders');
-                  setSelectedOrderId(newOrderToast.id);
-                  setActiveTab('orders');
-                  setNewOrderToast(null);
-                }}
-                className="rounded-full bg-[#6B4226] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#56331B] cursor-pointer"
-              >
-                Buka & Cetak Pesanan
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setNewOrderToast(null)}
+              className="rounded-full p-1 text-[#7D6652] hover:bg-[#F5EDE2] cursor-pointer"
+              aria-label="Tutup notifikasi"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-        );
-      })()}
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setOrderDetailOrigin('orders');
+                setSelectedOrderId(newOrderToast.id);
+                setActiveTab('orders');
+                setNewOrderToast(null);
+              }}
+              className="rounded-full bg-[#6B4226] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#56331B] cursor-pointer"
+            >
+              Buka Pesanan
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Offline Banner */}
       {!isOnline && (
@@ -458,6 +457,21 @@ export function App() {
       )}
 
       {/* Modals */}
+      <CreateCashierOrderModal
+        isOpen={createOrderModalOpen}
+        tables={tables}
+        menu={menu}
+        categories={categories}
+        onClose={() => setCreateOrderModalOpen(false)}
+        onSubmit={async (payload) => {
+          const created = await createCashierOrder(payload);
+          if (created?.order?.id) {
+            setOrderDetailOrigin('orders');
+            setSelectedOrderId(created.order.id);
+          }
+        }}
+      />
+
       <MenuFormModal
         isOpen={menuModalOpen}
         editingItem={editingMenuItem}

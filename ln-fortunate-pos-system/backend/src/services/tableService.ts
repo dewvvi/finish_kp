@@ -3,7 +3,6 @@ import { pool, withTransaction } from '../db/pool.js';
 import type { TableInfo, TableStatus } from '../types/pos.js';
 import {
   buildTableQrUrl,
-  formatWibTime,
   generateSecureToken,
   normalizeTableNumber,
   timingSafeEqualString,
@@ -23,12 +22,15 @@ interface TableRow {
 }
 
 export function mapTableRowToDto(row: TableRow): TableInfo {
+  const normalizedStatus: TableStatus =
+    (row.status as string) === 'Menunggu Dibersihkan' ? 'Tersedia' : row.status;
+
   return {
     id: row.id,
     number: row.table_number,
     code: row.table_code,
     capacity: row.capacity,
-    status: row.status,
+    status: normalizedStatus,
     activeOrderId: row.active_order_id ?? undefined,
     cleaningSince: row.cleaning_since ?? undefined,
     isActive: row.is_active,
@@ -205,9 +207,7 @@ export async function updateTable(
 
     if (updates.isActive === false && row.status !== 'Tersedia') {
       throw Object.assign(
-        new Error(
-          'Meja yang sedang digunakan atau menunggu dibersihkan tidak dapat dinonaktifkan.'
-        ),
+        new Error('Meja yang sedang digunakan tidak dapat dinonaktifkan.'),
         { statusCode: 409 }
       );
     }
@@ -288,9 +288,7 @@ export async function deleteOrDeactivateTable(
 
     if (row.status !== 'Tersedia' || row.active_order_id) {
       throw Object.assign(
-        new Error(
-          'Meja tidak dapat dihapus karena masih memiliki nota aktif atau menunggu dibersihkan.'
-        ),
+        new Error('Meja tidak dapat dihapus karena masih memiliki nota aktif.'),
         { statusCode: 409 }
       );
     }
@@ -372,18 +370,15 @@ export async function updateTableStatusManual(
       }
     }
 
-    const cleaningSince =
-      status === 'Menunggu Dibersihkan' ? formatWibTime(new Date()) : null;
-
     const { rows } = await client.query<TableRow>(
       `UPDATE tables
        SET status = $1,
            active_order_id = CASE WHEN $1 = 'Sedang digunakan' THEN active_order_id ELSE NULL END,
-           cleaning_since = $2,
+           cleaning_since = NULL,
            updated_at = NOW()
-       WHERE id = $3
+       WHERE id = $2
        RETURNING *`,
-      [status, cleaningSince, current.id]
+      [status, current.id]
     );
 
     return mapTableRowToDto(rows[0]);

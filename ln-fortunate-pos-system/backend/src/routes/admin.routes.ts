@@ -35,15 +35,27 @@ import {
   updateTable,
   updateTableStatusManual,
 } from '../services/tableService.js';
-import { listOrders, markOrdersPrinted } from '../services/orderService.js';
+import {
+  cancelOrder,
+  createCashierOrder,
+  listOrders,
+  markOrdersPrinted,
+  modifyOrderItems,
+} from '../services/orderService.js';
 import {
   confirmOrderPayment,
   initiateQRISPayment,
 } from '../services/paymentService.js';
+import { getSalesReport } from '../services/reportService.js';
 import { sseHub } from '../realtime/sse.js';
 import type { PaymentMethod, POSState, TableStatus } from '../types/pos.js';
 
 export const adminRouter = Router();
+
+// Helper agar req.params.* selalu bertipe string murni (kompatibel dengan @types/express v5)
+function getParam(value: string | string[]): string {
+  return Array.isArray(value) ? value[0] : value;
+}
 
 async function buildFullPOSState(): Promise<POSState> {
   const [categories, menu, orders, tables, seqRes] = await Promise.all([
@@ -175,19 +187,15 @@ adminRouter.post('/auth/logout', (req, res) => {
 // ============================================================================
 adminRouter.use(requireCashierAuth);
 
-// Server-Sent Events (SSE) Stream Real-Time untuk Dashboard Kasir
 adminRouter.get('/events/stream', async (req, res, next) => {
   try {
     const clientId = `admin-${crypto.randomUUID()}`;
     sseHub.addClient(clientId, res, 'admin');
 
     const initialState = await buildFullPOSState();
-    res.write(`event: state:sync
-`);
+    res.write(`event: state:sync\n`);
     res.write(
-      `data: ${JSON.stringify({ type: 'state:sync', payload: initialState })}
-
-`
+      `data: ${JSON.stringify({ type: 'state:sync', payload: initialState })}\n\n`
     );
   } catch (err) {
     next(err);
@@ -212,10 +220,92 @@ adminRouter.get('/menu/active', async (_req, res, next) => {
   }
 });
 
+// --- Manajemen Pesanan oleh Kasir (Buat Baru, Ubah Item, Batalkan) ---
+adminRouter.post('/orders', async (req, res, next) => {
+  try {
+    const { tableNumber, customerName, note, items } = req.body as {
+      tableNumber?: string;
+      customerName?: string;
+      note?: string;
+      items?: Array<{ menuId: string; quantity: number; note?: string }>;
+    };
+
+    const result = await createCashierOrder({
+      tableIdentifier: tableNumber ?? '',
+      customerName,
+      note,
+      items: items ?? [],
+    });
+
+    if (result.isNewOrder) {
+      sseHub.broadcast({
+        type: 'order:created',
+        payload: { order: result.order, table: result.table },
+      });
+    } else {
+      sseHub.broadcast({
+        type: 'order:updated',
+        payload: { order: result.order, table: result.table },
+      });
+    }
+
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/orders/:id', async (req, res, next) => {
+  try {
+    const orderId = decodeURIComponent(getParam(req.params.id));
+    const { updateItems, removeItemIds, addItems, note } = req.body as {
+      updateItems?: Array<{ itemId: string; quantity: number; note?: string }>;
+      removeItemIds?: string[];
+      addItems?: Array<{ menuId: string; quantity: number; note?: string }>;
+      note?: string;
+    };
+
+    const result = await modifyOrderItems({
+      orderId,
+      updateItems,
+      removeItemIds,
+      addItems,
+      note,
+    });
+
+    sseHub.broadcast({
+      type: 'order:updated',
+      payload: { order: result.order, table: result.table },
+    });
+
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/orders/:id/cancel', async (req, res, next) => {
+  try {
+    const orderId = decodeURIComponent(getParam(req.params.id));
+    const { reason } = req.body as { reason?: string };
+
+    const result = await cancelOrder(orderId, reason);
+
+    sseHub.broadcast({
+      type: 'order:cancelled',
+      payload: { orderId: result.orderId, table: result.table },
+    });
+
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // --- Pembayaran QRIS & Penyelesaian Nota ---
 adminRouter.post('/orders/:id/qris/init', async (req, res, next) => {
   try {
-    const orderId = decodeURIComponent(req.params.id);
+    const orderId = decodeURIComponent(getParam(req.params.id));
     const intent = await initiateQRISPayment(orderId);
     res.json(intent);
   } catch (err) {
@@ -227,7 +317,7 @@ adminRouter.post(
   '/orders/:id/confirm-payment',
   async (req: AuthenticatedRequest, res, next) => {
     try {
-      const orderId = decodeURIComponent(req.params.id);
+      const orderId = decodeURIComponent(getParam(req.params.id));
       const { paymentMethod, referenceCode } = req.body as {
         paymentMethod?: PaymentMethod;
         referenceCode?: string;
@@ -294,7 +384,7 @@ adminRouter.put('/tables/:number', async (req, res, next) => {
       capacity?: number;
       isActive?: boolean;
     };
-    const updated = await updateTable(req.params.number, {
+    const updated = await updateTable(getParam(req.params.number), {
       number,
       capacity,
       isActive,
@@ -308,7 +398,7 @@ adminRouter.put('/tables/:number', async (req, res, next) => {
 
 adminRouter.delete('/tables/:number', async (req, res, next) => {
   try {
-    const result = await deleteOrDeactivateTable(req.params.number);
+    const result = await deleteOrDeactivateTable(getParam(req.params.number));
     sseHub.broadcast({ type: 'table:deleted', payload: result.deletedNumber });
     res.json(result);
   } catch (err) {
@@ -318,7 +408,9 @@ adminRouter.delete('/tables/:number', async (req, res, next) => {
 
 adminRouter.get('/qr-code/:tableNumber', async (req, res, next) => {
   try {
-    const payload = await generateTableQrPayload(req.params.tableNumber);
+    const payload = await generateTableQrPayload(
+      getParam(req.params.tableNumber)
+    );
     res.json(payload);
   } catch (err) {
     next(err);
@@ -327,7 +419,7 @@ adminRouter.get('/qr-code/:tableNumber', async (req, res, next) => {
 
 adminRouter.post('/tables/:number/regenerate-qr', async (req, res, next) => {
   try {
-    const updated = await regenerateTableQrToken(req.params.number);
+    const updated = await regenerateTableQrToken(getParam(req.params.number));
     sseHub.broadcast({ type: 'table:updated', payload: updated });
     res.json(updated);
   } catch (err) {
@@ -337,7 +429,7 @@ adminRouter.post('/tables/:number/regenerate-qr', async (req, res, next) => {
 
 adminRouter.post('/tables/:number/confirm-clean', async (req, res, next) => {
   try {
-    const updated = await confirmTableCleaned(req.params.number);
+    const updated = await confirmTableCleaned(getParam(req.params.number));
     sseHub.broadcast({ type: 'table:updated', payload: updated });
     res.json(updated);
   } catch (err) {
@@ -352,7 +444,10 @@ adminRouter.patch('/tables/:number/status', async (req, res, next) => {
       res.status(400).json({ error: 'Status meja wajib diisi.' });
       return;
     }
-    const updated = await updateTableStatusManual(req.params.number, status);
+    const updated = await updateTableStatusManual(
+      getParam(req.params.number),
+      status
+    );
     sseHub.broadcast({ type: 'table:updated', payload: updated });
     res.json(updated);
   } catch (err) {
@@ -373,7 +468,7 @@ adminRouter.post('/menu', async (req, res, next) => {
 
 adminRouter.put('/menu/:id', async (req, res, next) => {
   try {
-    const updated = await updateMenuItem(req.params.id, req.body);
+    const updated = await updateMenuItem(getParam(req.params.id), req.body);
     sseHub.broadcast({ type: 'menu:updated', payload: updated });
     res.json(updated);
   } catch (err) {
@@ -383,7 +478,7 @@ adminRouter.put('/menu/:id', async (req, res, next) => {
 
 adminRouter.patch('/menu/:id/toggle', async (req, res, next) => {
   try {
-    const updated = await toggleMenuAvailability(req.params.id);
+    const updated = await toggleMenuAvailability(getParam(req.params.id));
     sseHub.broadcast({ type: 'menu:updated', payload: updated });
     res.json(updated);
   } catch (err) {
@@ -393,7 +488,7 @@ adminRouter.patch('/menu/:id/toggle', async (req, res, next) => {
 
 adminRouter.delete('/menu/:id', async (req, res, next) => {
   try {
-    const deletedId = await softDeleteMenuItem(req.params.id);
+    const deletedId = await softDeleteMenuItem(getParam(req.params.id));
     sseHub.broadcast({ type: 'menu:deleted', payload: deletedId });
     res.json({ deletedId });
   } catch (err) {
@@ -425,7 +520,7 @@ adminRouter.post('/categories', async (req, res, next) => {
 adminRouter.put('/categories/:id', async (req, res, next) => {
   try {
     const { name } = req.body as { name?: string };
-    const result = await updateCategory(req.params.id, name ?? '');
+    const result = await updateCategory(getParam(req.params.id), name ?? '');
     sseHub.broadcast({ type: 'category:updated', payload: result });
     res.json(result);
   } catch (err) {
@@ -435,9 +530,24 @@ adminRouter.put('/categories/:id', async (req, res, next) => {
 
 adminRouter.delete('/categories/:id', async (req, res, next) => {
   try {
-    const deletedId = await deleteCategory(req.params.id);
+    const deletedId = await deleteCategory(getParam(req.params.id));
     sseHub.broadcast({ type: 'category:deleted', payload: deletedId });
     res.json({ deletedId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- Laporan Penjualan ---
+adminRouter.get('/reports/sales', async (req, res, next) => {
+  try {
+    const startDate =
+      typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
+    const endDate =
+      typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
+
+    const report = await getSalesReport({ startDate, endDate });
+    res.json(report);
   } catch (err) {
     next(err);
   }

@@ -18,7 +18,7 @@ export interface MenuItem {
   calories?: string;
 }
 
-export type OrderStatus = 'Diproses' | 'Selesai';
+export type OrderStatus = 'Diproses' | 'Selesai' | 'Dibatalkan';
 export type PaymentMethod = 'QRIS Kasir' | 'Tunai / Cash' | 'EDC Debit';
 
 export interface OrderItem {
@@ -51,7 +51,7 @@ export interface Order {
   printedAtLabel?: string;
 }
 
-export type TableStatus = 'Tersedia' | 'Sedang digunakan' | 'Menunggu Dibersihkan';
+export type TableStatus = 'Tersedia' | 'Sedang digunakan';
 
 export interface TableInfo {
   id?: string;
@@ -78,6 +78,7 @@ export type SSEEvent =
   | { type: 'state:sync'; payload: POSState }
   | { type: 'order:created'; payload: { order: Order; table: TableInfo } }
   | { type: 'order:updated'; payload: { order: Order; table?: TableInfo } }
+  | { type: 'order:cancelled'; payload: { orderId: string; table?: TableInfo } }
   | { type: 'orders:printed'; payload: Order[] }
   | { type: 'table:created'; payload: TableInfo }
   | { type: 'table:updated'; payload: TableInfo }

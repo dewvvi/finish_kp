@@ -1,8 +1,8 @@
 import React from 'react';
-import { BookOpen, ClipboardList, Armchair, LogOut, Tags, User, X } from 'lucide-react';
+import { BarChart3, BookOpen, ClipboardList, Armchair, LogOut, Tags, User, X } from 'lucide-react';
 import { BrandLogoMark } from './BrandMark';
 
-export type ActiveTab = 'orders' | 'tables' | 'menu' | 'categories';
+export type ActiveTab = 'orders' | 'tables' | 'menu' | 'categories' | 'reports';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -29,28 +29,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
     icon: React.ReactNode;
     badge?: number;
   }> = [
-    {
-      id: 'orders',
-      label: 'Pesanan Masuk',
-      icon: <ClipboardList className="w-[18px] h-[18px]" />,
-      badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
-    },
-    {
-      id: 'tables',
-      label: 'Status Meja',
-      icon: <Armchair className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'menu',
-      label: 'Kelola Menu',
-      icon: <BookOpen className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'categories',
-      label: 'Kelola Kategori',
-      icon: <Tags className="w-[18px] h-[18px]" />,
-    },
-  ];
+      {
+        id: 'orders',
+        label: 'Pesanan Masuk',
+        icon: <ClipboardList className="w-[18px] h-[18px]" />,
+        badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
+      },
+      {
+        id: 'tables',
+        label: 'Status Meja',
+        icon: <Armchair className="w-[18px] h-[18px]" />,
+      },
+      {
+        id: 'menu',
+        label: 'Kelola Menu',
+        icon: <BookOpen className="w-[18px] h-[18px]" />,
+      },
+      {
+        id: 'categories',
+        label: 'Kelola Kategori',
+        icon: <Tags className="w-[18px] h-[18px]" />,
+      },
+      {
+        id: 'reports',
+        label: 'Laporan',
+        icon: <BarChart3 className="w-[18px] h-[18px]" />,
+      },
+    ];
 
   const handleSelect = (id: ActiveTab) => {
     onSelectTab(id);
@@ -94,11 +99,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelect(item.id)}
-                className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-full text-sm font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                  isActive
+                className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-full text-sm font-semibold transition-all cursor-pointer whitespace-nowrap ${isActive
                     ? 'bg-[#6B4226] text-white shadow-sm'
                     : 'text-[#4A3220] hover:bg-[#EFE1D0]'
-                }`}
+                  }`}
               >
                 <span className="flex items-center gap-3">
                   {item.icon}
@@ -106,11 +110,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
                 {item.badge !== undefined && (
                   <span
-                    className={`tabular-nums text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                      isActive
+                    className={`tabular-nums text-[11px] font-bold px-2 py-0.5 rounded-full ${isActive
                         ? 'bg-white/20 text-white'
                         : 'bg-[#E5A93B]/25 text-[#784A0A]'
-                    }`}
+                      }`}
                   >
                     {item.badge}
                   </span>

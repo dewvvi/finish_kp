@@ -2,8 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Armchair,
   Banknote,
-  Brush,
-  Check,
   Pencil,
   Plus,
   QrCode,
@@ -16,7 +14,7 @@ import type { TableInfo, TableStatus } from '../types/pos';
 interface TableStatusPageProps {
   tables: TableInfo[];
   onViewOrder: (orderId: string) => void;
-  onConfirmClean: (tableNumber: string) => Promise<void>;
+  onConfirmClean?: (tableNumber: string) => Promise<void>;
   onOpenAddTable: () => void;
   onOpenEditTable: (table: TableInfo) => void;
   onDeleteTable: (tableNumber: string) => Promise<void>;
@@ -28,14 +26,12 @@ type TableFilter = 'all' | TableStatus;
 export const TableStatusPage: React.FC<TableStatusPageProps> = ({
   tables,
   onViewOrder,
-  onConfirmClean,
   onOpenAddTable,
   onOpenEditTable,
   onDeleteTable,
   onOpenQrModal,
 }) => {
   const [filter, setFilter] = useState<TableFilter>('all');
-  const [loadingTable, setLoadingTable] = useState<string | null>(null);
   const [deletingTable, setDeletingTable] = useState<string | null>(null);
 
   const counts = useMemo(() => {
@@ -43,7 +39,6 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
       all: tables.length,
       Tersedia: tables.filter((t) => t.status === 'Tersedia').length,
       'Sedang digunakan': tables.filter((t) => t.status === 'Sedang digunakan').length,
-      'Menunggu Dibersihkan': tables.filter((t) => t.status === 'Menunggu Dibersihkan').length,
     };
   }, [tables]);
 
@@ -51,15 +46,6 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
     if (filter === 'all') return tables;
     return tables.filter((t) => t.status === filter);
   }, [tables, filter]);
-
-  const handleConfirmClean = async (tableNumber: string) => {
-    setLoadingTable(tableNumber);
-    try {
-      await onConfirmClean(tableNumber);
-    } finally {
-      setLoadingTable(null);
-    }
-  };
 
   const handleDelete = async (table: TableInfo) => {
     if (table.status === 'Sedang digunakan') {
@@ -92,7 +78,7 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
             Status Meja
           </h1>
           <p className="mt-1 text-sm text-[#7D6652]">
-            Monitoring ketersediaan meja, QR Code pemesanan tiap meja, dan status pembersihan secara real-time.
+            Monitoring ketersediaan meja dan QR Code pemesanan tiap meja secara real-time.
           </p>
         </div>
 
@@ -181,39 +167,12 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
             {counts['Sedang digunakan']}
           </span>
         </button>
-
-        <button
-          type="button"
-          onClick={() => setFilter('Menunggu Dibersihkan')}
-          className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap tabular-nums ${
-            filter === 'Menunggu Dibersihkan'
-              ? 'bg-[#6B4226] text-white shadow-xs'
-              : 'border border-[#E5D7C6] bg-white text-[#3D2514] hover:bg-[#F7EBDD]'
-          }`}
-        >
-          <span
-            className={`h-2 w-2 rounded-full ${
-              filter === 'Menunggu Dibersihkan' ? 'bg-white' : 'bg-[#A18E7A]'
-            }`}
-          />
-          <span>Menunggu Dibersihkan</span>
-          <span
-            className={`rounded-full px-1.5 py-0.5 text-[11px] ${
-              filter === 'Menunggu Dibersihkan'
-                ? 'bg-white/20 text-white'
-                : 'bg-[#EDE6DC] text-[#5C4938]'
-            }`}
-          >
-            {counts['Menunggu Dibersihkan']}
-          </span>
-        </button>
       </div>
 
       {/* 5-Column Responsive Table Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
         {filteredTables.map((table) => {
           const isOccupied = table.status === 'Sedang digunakan';
-          const isCleaning = table.status === 'Menunggu Dibersihkan';
           const isAvailable = table.status === 'Tersedia';
           const tableCode = table.code || `M${table.number}`;
 
@@ -221,7 +180,7 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
             <article
               key={table.number}
               className={`relative flex flex-col items-center justify-between rounded-2xl bg-white px-4 pt-10 pb-5 text-center transition shadow-[0_3px_12px_rgba(45,27,14,0.04)] ${
-                isOccupied || isCleaning
+                isOccupied
                   ? 'border-2 border-[#E5B869]/70'
                   : 'border border-[#EAE0D3]'
               }`}
@@ -261,15 +220,11 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
                 className={`flex h-14 w-14 items-center justify-center rounded-full ${
                   isOccupied
                     ? 'bg-[#FBF3E2] text-[#5C381E]'
-                    : isCleaning
-                    ? 'bg-[#EFEBE4] text-[#7D7265]'
                     : 'bg-[#F7F1E8] text-[#3D2514]'
                 }`}
               >
                 {isOccupied ? (
                   <Banknote className="w-6 h-6" />
-                ) : isCleaning ? (
-                  <Brush className="w-6 h-6" />
                 ) : (
                   <Armchair className="w-6 h-6" />
                 )}
@@ -290,11 +245,6 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
                 {isOccupied && (
                   <span className="inline-block rounded-full bg-[#FBE0AD] px-3.5 py-1 text-[11px] font-bold text-[#5C3A05] leading-tight">
                     Sedang digunakan
-                  </span>
-                )}
-                {isCleaning && (
-                  <span className="inline-block rounded-full bg-[#DFDDD8] px-3.5 py-1 text-[11px] font-bold text-[#3F3A34] leading-tight">
-                    Menunggu Dibersihkan
                   </span>
                 )}
               </div>
@@ -327,25 +277,6 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
                         <span>Lihat Pesanan</span>
                       </button>
                     )}
-                  </div>
-                )}
-
-                {isCleaning && (
-                  <div className="space-y-2">
-                    <div className="text-[11px] text-[#7D6652] tabular-nums">
-                      Sejak {table.cleaningSince || 'Baru saja'}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={loadingTable === table.number}
-                      onClick={() => handleConfirmClean(table.number)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#16793E] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#126232] disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>
-                        {loadingTable === table.number ? 'Memproses...' : 'Konfirmasi Bersih'}
-                      </span>
-                    </button>
                   </div>
                 )}
 

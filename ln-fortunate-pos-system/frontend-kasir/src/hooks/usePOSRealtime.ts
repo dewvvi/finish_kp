@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import type {
   MenuCategory,
-  MenuItem,
   Order,
   POSState,
   TableInfo,
@@ -39,6 +38,8 @@ export function usePOSRealtime({
   const onUnauthorizedRef = useRef(onUnauthorized);
   onUnauthorizedRef.current = onUnauthorized;
 
+  const suppressNextToastRef = useRef(false);
+
   const handleApiError = useCallback((err: unknown) => {
     const message =
       err instanceof Error ? err.message : 'Terjadi kesalahan koneksi ke server';
@@ -71,7 +72,11 @@ export function usePOSRealtime({
             t.number === event.payload.table.number ? event.payload.table : t
           ),
         }));
-        onOrderCreatedRef.current?.(event.payload.order);
+        if (suppressNextToastRef.current) {
+          suppressNextToastRef.current = false;
+        } else {
+          onOrderCreatedRef.current?.(event.payload.order);
+        }
         break;
       case 'order:updated': {
         let isAdditionalOrder = false;
@@ -112,10 +117,76 @@ export function usePOSRealtime({
         });
 
         if (event.payload.order.status === 'Diproses') {
-          onOrderCreatedRef.current?.(event.payload.order);
+          if (suppressNextToastRef.current) {
+            suppressNextToastRef.current = false;
+          } else {
+            onOrderCreatedRef.current?.(event.payload.order);
+          }
         }
         break;
       }
+      case 'order:cancelled':
+        setState((prev) => ({
+          ...prev,
+          orders: prev.orders.filter((o) => o.id !== event.payload.orderId),
+          tables: event.payload.table
+            ? prev.tables.map((t) =>
+                t.number === event.payload.table!.number ? event.payload.table! : t
+              )
+            : prev.tables,
+        }));
+        break;
+      case 'orders:printed':
+        setState((prev) => {
+          const map = new Map(event.payload.map((o) => [o.id, o]));
+          return {
+            ...prev,
+            orders: prev.orders.map((o) => map.get(o.id) ?? o),
+          };
+        });
+        break;
+      case 'table:created':
+        setState((prev) => ({
+          ...prev,
+          tables: [
+            ...prev.tables.filter((t) => t.number !== event.payload.number),
+            event.payload,
+          ].sort((a, b) => Number(a.number) - Number(b.number)),
+        }));
+        break;
+      case 'table:updated':
+        setState((prev) => ({
+          ...prev,
+          tables: prev.tables
+            .map((t) => (t.number === event.payload.number ? event.payload : t))
+            .sort((a, b) => Number(a.number) - Number(b.number)),
+        }));
+        break;
+      case 'table:deleted':
+        setState((prev) => ({
+          ...prev,
+          tables: prev.tables.filter((t) => t.number !== event.payload),
+        }));
+        break;
+      case 'menu:created':
+        setState((prev) => ({
+          ...prev,
+          menu: [...prev.menu, event.payload],
+        }));
+        break;
+      case 'menu:updated':
+        setState((prev) => ({
+          ...prev,
+          menu: prev.menu.map((m) =>
+            m.id === event.payload.id ? event.payload : m
+          ),
+        }));
+        break;
+      case 'menu:deleted':
+        setState((prev) => ({
+          ...prev,
+          menu: prev.menu.filter((m) => m.id !== event.payload),
+        }));
         break;
       case 'category:created':
         setState((prev) => ({
@@ -187,6 +258,7 @@ export function usePOSRealtime({
       'state:sync',
       'order:created',
       'order:updated',
+      'order:cancelled',
       'orders:printed',
       'table:created',
       'table:updated',
@@ -220,6 +292,82 @@ export function usePOSRealtime({
       setIsConnected(false);
     };
   }, [authToken, applyEvent, refreshState]);
+
+  const createCashierOrder = useCallback(
+    async (payload: {
+      tableNumber: string;
+      customerName?: string;
+      note?: string;
+      items: Array<{ menuId: string; quantity: number; note?: string }>;
+    }): Promise<{ order: Order; table: TableInfo; isNewOrder: boolean } | undefined> => {
+      if (!authToken) return undefined;
+      suppressNextToastRef.current = true;
+      try {
+        const res = await apiFetch<{
+          order: Order;
+          table: TableInfo;
+          isNewOrder: boolean;
+        }>(
+          '/api/orders',
+          {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          },
+          authToken
+        );
+        await refreshState();
+        return res;
+      } finally {
+        suppressNextToastRef.current = false;
+      }
+    },
+    [authToken, refreshState]
+  );
+
+  const modifyOrderItems = useCallback(
+    async (
+      orderId: string,
+      payload: {
+        updateItems?: Array<{ itemId: string; quantity: number; note?: string }>;
+        removeItemIds?: string[];
+        addItems?: Array<{ menuId: string; quantity: number; note?: string }>;
+        note?: string;
+      }
+    ) => {
+      if (!authToken) return;
+      suppressNextToastRef.current = true;
+      try {
+        await apiFetch(
+          `/api/orders/${encodeURIComponent(orderId)}`,
+          {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          },
+          authToken
+        );
+        await refreshState();
+      } finally {
+        suppressNextToastRef.current = false;
+      }
+    },
+    [authToken, refreshState]
+  );
+
+  const cancelOrder = useCallback(
+    async (orderId: string, reason?: string) => {
+      if (!authToken) return;
+      await apiFetch(
+        `/api/orders/${encodeURIComponent(orderId)}/cancel`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ reason: reason || '' }),
+        },
+        authToken
+      );
+      await refreshState();
+    },
+    [authToken, refreshState]
+  );
 
   const confirmPayment = useCallback(
     async (orderId: string, paymentMethod: string) => {
@@ -411,6 +559,9 @@ export function usePOSRealtime({
     isConnected,
     error,
     refreshState,
+    createCashierOrder,
+    modifyOrderItems,
+    cancelOrder,
     confirmPayment,
     markOrdersPrinted,
     addTable,
