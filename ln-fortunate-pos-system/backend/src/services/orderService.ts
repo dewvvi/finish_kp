@@ -737,62 +737,84 @@ export async function modifyOrderItems(params: {
     }
 
     let hasNewAdditions = false;
+    let hasOrderModifications = false;
 
     // 1. Hapus item yang dipilih kasir
     if (Array.isArray(params.removeItemIds) && params.removeItemIds.length > 0) {
-      await client.query(
+      const delRes = await client.query(
         `DELETE FROM order_items
          WHERE order_id = $1 AND id::text = ANY($2::text[])`,
         [orderRow.id, params.removeItemIds]
       );
+      if ((delRes.rowCount ?? 0) > 0) {
+        hasOrderModifications = true;
+      }
     }
 
     // 2. Ubah jumlah (quantity) / catatan pada item yang sudah ada
     if (Array.isArray(params.updateItems)) {
       for (const upd of params.updateItems) {
         const rawId = upd.itemId ?? (upd as { id?: string | number }).id;
-        const targetItemId = rawId !== undefined && rawId !== null ? String(rawId).trim() : '';
+        const targetItemId =
+          rawId !== undefined && rawId !== null ? String(rawId).trim() : '';
         const qty = Math.floor(Number(upd.quantity));
         if (!targetItemId) continue;
 
         if (qty <= 0) {
-          await client.query(
+          const delRes = await client.query(
             `DELETE FROM order_items WHERE order_id = $1 AND id::text = $2::text`,
             [orderRow.id, targetItemId]
           );
+          if ((delRes.rowCount ?? 0) > 0) {
+            hasOrderModifications = true;
+          }
         } else {
-          const prevRes = await client.query<{ quantity: number }>(
-            `SELECT quantity FROM order_items WHERE order_id = $1 AND id::text = $2::text`,
+          const prevRes = await client.query<{ quantity: number; note: string | null }>(
+            `SELECT quantity, note FROM order_items WHERE order_id = $1 AND id::text = $2::text`,
             [orderRow.id, targetItemId]
           );
           if (prevRes.rowCount === 0) {
             throw Object.assign(
-              new Error(`Item pesanan (ID: ${targetItemId}) tidak ditemukan untuk diubah jumlahnya.`),
+              new Error(
+                `Item pesanan (ID: ${targetItemId}) tidak ditemukan untuk diubah jumlahnya.`
+              ),
               { statusCode: 404 }
             );
           }
 
           const prevQty = Number(prevRes.rows[0].quantity);
+          const prevNote = (prevRes.rows[0].note ?? '').trim();
+          const nextItemNote =
+            upd.note !== undefined ? upd.note.trim() : prevNote;
+
           if (qty > prevQty) {
             hasNewAdditions = true;
+          }
+          if (qty !== prevQty || nextItemNote !== prevNote) {
+            hasOrderModifications = true;
           }
 
           await client.query(
             `UPDATE order_items
              SET quantity = $1::int,
-                 note = COALESCE($2::text, note),
-                 is_printed = CASE WHEN $1::int > $3::int THEN FALSE ELSE is_printed END
-             WHERE order_id = $4 AND id::text = $5::text`,
-            [
-              qty,
-              upd.note !== undefined ? upd.note.trim() : null,
-              prevQty,
-              orderRow.id,
-              targetItemId,
-            ]
+                 note = $2::text,
+                 is_printed = CASE WHEN $1::int <> $3::int OR $2::text <> $4::text THEN FALSE ELSE is_printed END
+             WHERE order_id = $5 AND id::text = $6::text`,
+            [qty, nextItemNote, prevQty, prevNote, orderRow.id, targetItemId]
           );
         }
       }
+    }
+
+    // Jika ada perubahan item (edit jumlah/catatan/hapus menu), tandai ulang seluruh item
+    // agar tiket pengganti yang dicetak memuat daftar menu terbaru secara utuh
+    if (hasOrderModifications) {
+      await client.query(
+        `UPDATE order_items
+         SET is_printed = FALSE
+         WHERE order_id = $1`,
+        [orderRow.id]
+      );
     }
 
     // 3. Tambah menu baru ke pesanan aktif
@@ -814,7 +836,7 @@ export async function modifyOrderItems(params: {
       );
       const menuMap = new Map(menuRes.rows.map((m) => [m.id, m]));
 
-      if (orderRow.is_printed) {
+      if (orderRow.is_printed && !hasOrderModifications) {
         nextBatchCount = orderRow.batch_count + 1;
       }
 
@@ -859,7 +881,7 @@ export async function modifyOrderItems(params: {
     if (remainingCount === 0) {
       throw Object.assign(
         new Error(
-          'Pesanan tidak boleh kosong. Gunakan tombol "Batalkan Pesanan" jika ingin membatalkan seluruh pesanan.'
+          'Pesanan tidak boleh kosong. Gunakan tombol "Batalkan Pesanan" di halaman detail jika ingin membatalkan seluruh pesanan.'
         ),
         { statusCode: 400 }
       );
@@ -868,7 +890,8 @@ export async function modifyOrderItems(params: {
     const newTotal = Number(countRes.rows[0]?.total || '0');
     const nextNote =
       params.note !== undefined ? params.note.trim() : orderRow.note;
-    const nextIsPrinted = hasNewAdditions ? false : orderRow.is_printed;
+    const nextIsPrinted =
+      hasNewAdditions || hasOrderModifications ? false : orderRow.is_printed;
 
     const updatedOrderRes = await client.query<OrderRow>(
       `UPDATE orders

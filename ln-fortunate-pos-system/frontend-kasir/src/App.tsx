@@ -280,8 +280,8 @@ export function App() {
                     : 'Aktifkan suara notifikasi order baru'
                 }
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${soundEnabled
-                    ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E] hover:bg-[#E1F7E9]'
-                    : 'border-[#DFD2C3] bg-white text-[#7D6652] hover:bg-[#F7EBDD]'
+                  ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E] hover:bg-[#E1F7E9]'
+                  : 'border-[#DFD2C3] bg-white text-[#7D6652] hover:bg-[#F7EBDD]'
                   }`}
               >
                 {soundEnabled ? (
@@ -345,6 +345,9 @@ export function App() {
               }}
               onPrintSelectedOrders={(selected) => setOrderTicketOrders(selected)}
               onOpenCreateOrder={() => setCreateOrderModalOpen(true)}
+              onModifyOrder={async (orderId, payload) => {
+                await modifyOrderItems(orderId, payload);
+              }}
             />
           ) : activeTab === 'tables' ? (
             <TableStatusPage

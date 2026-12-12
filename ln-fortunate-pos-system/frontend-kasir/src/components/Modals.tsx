@@ -495,15 +495,21 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
       }));
 
       const hasAlreadyPrintedItems = order.items.some((item) => Boolean(item.isPrinted));
-      const itemsToPrint = printAllItems ? allItems : unprintedItems;
+      const hasUnprintedItems = unprintedItems.length > 0;
+
+      // Jika ada item baru yang belum dicetak, ikuti mode printAllItems (bawaan: hanya item baru).
+      // Jika semua item memang sudah pernah dicetak (cetak ulang), otomatis tampilkan seluruh item agar tidak kosong.
+      const itemsToPrint =
+        printAllItems || !hasUnprintedItems ? allItems : unprintedItems;
       const isAdditionalBatch =
-        !printAllItems && hasAlreadyPrintedItems && unprintedItems.length > 0;
+        !printAllItems && hasAlreadyPrintedItems && hasUnprintedItems;
 
       return {
         order,
         maxBatch,
         itemsToPrint,
         hasAlreadyPrintedItems,
+        hasUnprintedItems,
         isAdditionalBatch,
       };
     }
@@ -521,20 +527,27 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
-    const itemsToPrint = printAllItems ? aggregatedItems : deltaItems;
+    const hasUnprintedItems = deltaItems.length > 0;
+    const itemsToPrint =
+      printAllItems || !hasUnprintedItems ? aggregatedItems : deltaItems;
     const isAdditionalBatch =
-      !printAllItems && hasAlreadyPrintedItems && deltaItems.length > 0;
+      !printAllItems && hasAlreadyPrintedItems && hasUnprintedItems;
 
     return {
       order,
       maxBatch,
       itemsToPrint,
       hasAlreadyPrintedItems,
+      hasUnprintedItems,
       isAdditionalBatch,
     };
   });
 
-  const anyHasPrintedHistory = ticketEntries.some((t) => t.hasAlreadyPrintedItems);
+  // Tampilkan bar toggle jika ada pesanan yang memiliki gabungan item lama & item tambahan baru
+  const anyCanToggleNewVsAll = ticketEntries.some(
+    (t) => t.hasAlreadyPrintedItems && t.hasUnprintedItems
+  );
+
   const totalPrintableDishes = ticketEntries.reduce(
     (sum, t) => sum + t.itemsToPrint.reduce((s, i) => s + i.quantity, 0),
     0
@@ -571,7 +584,7 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
                 : `Cetak Pesanan — Meja ${orders[0].tableNumber}`}
             </h2>
             <p className="text-[11px] text-[#7D6652]">
-              Slip pesanan dapur / barista (dilengkapi kotak checklist & catatan per menu)
+              Slip pesanan dapur / barista (dilengkapi kotak checklist &amp; catatan per menu)
             </p>
           </div>
           <button
@@ -584,8 +597,8 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
           </button>
         </div>
 
-        {/* Toggle cetak ulang seluruh item jika kasir membutuhkan salinan lengkap */}
-        {anyHasPrintedHistory && (
+        {/* Toggle cetak ulang seluruh item atau hanya item tambahan baru */}
+        {anyCanToggleNewVsAll && (
           <div className="mb-3 flex items-center justify-between rounded-xl border border-[#E8DAC8] bg-[#FAF5EE] px-3 py-2 text-[11px] no-print">
             <span className="font-semibold text-[#5C381E]">
               {printAllItems
@@ -602,7 +615,7 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
           </div>
         )}
 
-        {/* Printable Kitchen Order Tickets (No Prices, Unprinted Items Only, With Checklist Box & Per-Item Notes) */}
+        {/* Printable Kitchen Order Tickets */}
         <div className="max-h-[60vh] overflow-y-auto space-y-4 pr-1 print:max-h-none print:overflow-visible">
           {ticketEntries.map(({ order, maxBatch, itemsToPrint, isAdditionalBatch }) => {
             const totalQty = itemsToPrint.reduce((sum, i) => sum + i.quantity, 0);
@@ -627,7 +640,9 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
                     )}
                   </div>
                   <div className="text-right">
-                    <div className="text-xs font-bold font-code text-[#2D1B0E]">{order.id}</div>
+                    <div className="text-xs font-bold font-code text-[#2D1B0E]">
+                      {order.id}
+                    </div>
                     <div className="text-[11px] text-[#7D6652] tabular-nums">
                       {order.createdAtLabel}
                     </div>
@@ -636,58 +651,46 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
 
                 <div className="my-3 border-t border-dashed border-[#D6C7B6]" />
 
-                {itemsToPrint.length === 0 ? (
-                  <div className="rounded-xl bg-[#F7F1E8] px-3 py-4 text-center text-xs font-semibold text-[#6B5344]">
-                    Semua hidangan pada nota ini sudah dicetak ke dapur.
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {itemsToPrint.map((item) => (
-                      <div
-                        key={item.key}
-                        className="border-b border-dashed border-[#EFE5D8] pb-2 last:border-b-0 last:pb-0"
-                      >
-                        <div className="flex items-start justify-between gap-2.5 text-xs">
-                          {/* Kotak Checklist Manual untuk Bagian Dapur */}
-                          <span
-                            aria-hidden="true"
-                            className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border-2 border-[#2D1B0E] bg-white print:border-black"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="font-bold text-[#2D1B0E]">
-                              {item.name}
-                              {(item.batchNumber ?? 1) > 1 && (
-                                <span className="ml-1.5 text-[10px] font-semibold text-[#8C6239]">
-                                  [Batch #{item.batchNumber}]
-                                </span>
-                              )}
-                            </div>
-                            {item.note.length > 0 && (
-                              <div className="mt-1 rounded-lg bg-[#FDF3E3] border border-[#EED9B7] px-2 py-1 text-[11px] font-semibold text-[#5C381E]">
-                                Catatan: “{item.note}”
-                              </div>
+                <div className="space-y-2.5">
+                  {itemsToPrint.map((item) => (
+                    <div
+                      key={item.key}
+                      className="border-b border-dashed border-[#EFE5D8] pb-2 last:border-b-0 last:pb-0"
+                    >
+                      <div className="flex items-start justify-between gap-2.5 text-xs">
+                        {/* Kotak Checklist Manual untuk Bagian Dapur */}
+                        <span
+                          aria-hidden="true"
+                          className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] border-2 border-[#2D1B0E] bg-white print:border-black"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-[#2D1B0E]">
+                            {item.name}
+                            {(item.batchNumber ?? 1) > 1 && (
+                              <span className="ml-1.5 text-[10px] font-semibold text-[#8C6239]">
+                                [Batch #{item.batchNumber}]
+                              </span>
                             )}
                           </div>
-                          <span className="rounded-full bg-[#FAF2E6] border border-[#E6DACB] px-2.5 py-0.5 font-extrabold text-[#5C381E] tabular-nums shrink-0">
-                            x{item.quantity}
-                          </span>
+                          {item.note.length > 0 && (
+                            <div className="mt-1 rounded-lg bg-[#FDF3E3] border border-[#EED9B7] px-2 py-1 text-[11px] font-semibold text-[#5C381E]">
+                              Catatan: “{item.note}”
+                            </div>
+                          )}
                         </div>
+                        <span className="shrink-0 rounded-full bg-[#F5EDE2] px-2 py-0.5 font-extrabold text-[#2D1B0E] tabular-nums">
+                          x{item.quantity}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                )}
-
-                {order.note && order.note.trim().length > 0 && (
-                  <div className="mt-3 rounded-xl border border-[#F0DFCA] bg-[#FDF5EA] px-3 py-2 text-[11px] italic text-[#5C4328]">
-                    Catatan Meja: “{order.note}”
-                  </div>
-                )}
+                    </div>
+                  ))}
+                </div>
 
                 <div className="mt-3 pt-2.5 border-t border-dashed border-[#D6C7B6] flex items-center justify-between text-[11px] text-[#7D6652]">
                   <span>Total Item Dicetak</span>
-                  <strong className="font-bold text-[#2D1B0E] tabular-nums">
+                  <span className="font-extrabold text-[#2D1B0E] tabular-nums">
                     {totalQty} Hidangan
-                  </strong>
+                  </span>
                 </div>
               </div>
             );
@@ -701,13 +704,7 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
           className="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#6B4226] py-3 text-xs font-bold text-white hover:bg-[#56331B] disabled:opacity-50 cursor-pointer no-print"
         >
           <Printer className="w-4 h-4" />
-          <span>
-            {isMarking
-              ? 'Menyiapkan Cetak...'
-              : totalPrintableDishes === 0
-              ? 'Tidak Ada Item Baru'
-              : 'Cetak Sekarang'}
-          </span>
+          <span>{isMarking ? 'Menyiapkan Cetak...' : 'Cetak Sekarang'}</span>
         </button>
       </div>
     </div>

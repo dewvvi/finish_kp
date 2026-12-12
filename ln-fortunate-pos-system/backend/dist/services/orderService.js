@@ -1,0 +1,635 @@
+import { pool, withTransaction } from '../db/pool.js';
+import { formatWibDateStamp, formatWibTime, generateSecureToken, normalizeTableNumber, timingSafeEqualString, toTableCode, } from '../utils/crypto.js';
+import { mapTableRowToDto } from './tableService.js';
+let columnCheckPromise = null;
+function ensureOrderItemsPrintColumn() {
+    if (!columnCheckPromise) {
+        columnCheckPromise = pool
+            .query(`ALTER TABLE order_items
+         ADD COLUMN IF NOT EXISTS is_printed BOOLEAN NOT NULL DEFAULT FALSE`)
+            .then(() => undefined)
+            .catch((err) => {
+            columnCheckPromise = null;
+            throw err;
+        });
+    }
+    return columnCheckPromise;
+}
+function hydrateOrder(row, itemRows) {
+    const items = itemRows.map((ir) => ({
+        id: String(ir.id),
+        menuId: ir.menu_id,
+        name: ir.menu_name_snapshot,
+        price: Number(ir.unit_price),
+        quantity: Number(ir.quantity),
+        image: ir.image_snapshot,
+        note: ir.note || undefined,
+        batchNumber: ir.batch_number,
+        isPrinted: Boolean(ir.is_printed),
+    }));
+    return {
+        id: row.id,
+        tableNumber: row.table_number,
+        tableCode: toTableCode(row.table_number),
+        customerName: row.customer_name ?? undefined,
+        status: row.status,
+        createdAtLabel: row.created_at_label,
+        createdAtIso: row.created_at.toISOString(),
+        items,
+        note: row.note,
+        totalAmount: row.total_amount,
+        batchCount: row.batch_count,
+        paymentMethod: row.payment_method ?? undefined,
+        paidAtLabel: row.paid_at_label ?? undefined,
+        isPrinted: row.is_printed,
+        printedAtLabel: row.printed_at_label ?? undefined,
+    };
+}
+export async function listOrders(limit = 200) {
+    await ensureOrderItemsPrintColumn();
+    const { rows: orderRows } = await pool.query(`SELECT * FROM orders
+     WHERE status <> 'Dibatalkan'
+     ORDER BY created_at DESC
+     LIMIT $1`, [limit]);
+    if (orderRows.length === 0)
+        return [];
+    const orderIds = orderRows.map((o) => o.id);
+    const { rows: itemRows } = await pool.query(`SELECT * FROM order_items
+     WHERE order_id = ANY($1::varchar[])
+     ORDER BY batch_number ASC, created_at ASC, id ASC`, [orderIds]);
+    const itemsByOrder = new Map();
+    for (const ir of itemRows) {
+        const arr = itemsByOrder.get(ir.order_id) ?? [];
+        arr.push(ir);
+        itemsByOrder.set(ir.order_id, arr);
+    }
+    return orderRows.map((o) => hydrateOrder(o, itemsByOrder.get(o.id) ?? []));
+}
+export async function getOrderById(orderId) {
+    await ensureOrderItemsPrintColumn();
+    const { rows } = await pool.query(`SELECT * FROM orders WHERE id = $1 LIMIT 1`, [orderId]);
+    if (!rows.length)
+        return null;
+    const { rows: itemRows } = await pool.query(`SELECT * FROM order_items
+     WHERE order_id = $1
+     ORDER BY batch_number ASC, created_at ASC, id ASC`, [orderId]);
+    return hydrateOrder(rows[0], itemRows);
+}
+export async function getActiveOrderForTable(tableId) {
+    await ensureOrderItemsPrintColumn();
+    const { rows } = await pool.query(`SELECT * FROM orders
+     WHERE table_id = $1 AND status = 'Diproses'
+     LIMIT 1`, [tableId]);
+    if (!rows.length)
+        return null;
+    const { rows: itemRows } = await pool.query(`SELECT * FROM order_items
+     WHERE order_id = $1
+     ORDER BY batch_number ASC, created_at ASC, id ASC`, [rows[0].id]);
+    return {
+        order: hydrateOrder(rows[0], itemRows),
+        sessionToken: rows[0].session_token,
+    };
+}
+export async function submitCustomerOrder(params) {
+    if (!params.tableIdentifier || !params.qrToken) {
+        throw Object.assign(new Error('Identitas meja dan token QR wajib diisi.'), {
+            statusCode: 400,
+        });
+    }
+    if (!Array.isArray(params.items) || params.items.length === 0) {
+        throw Object.assign(new Error('Minimal 1 item menu wajib dipilih.'), {
+            statusCode: 400,
+        });
+    }
+    await ensureOrderItemsPrintColumn();
+    return withTransaction(async (client) => {
+        const normalizedNum = normalizeTableNumber(params.tableIdentifier);
+        const code = toTableCode(normalizedNum);
+        const tableRes = await client.query(`SELECT * FROM tables
+       WHERE table_number = $1 OR table_code = $2
+       FOR UPDATE`, [normalizedNum, code]);
+        const tableRow = tableRes.rows[0];
+        if (!tableRow) {
+            throw Object.assign(new Error('Meja tidak ditemukan.'), { statusCode: 404 });
+        }
+        if (!tableRow.is_active) {
+            throw Object.assign(new Error('Meja sedang dinonaktifkan dan tidak menerima pesanan.'), { statusCode: 403 });
+        }
+        if (!timingSafeEqualString(tableRow.qr_token, params.qrToken.trim())) {
+            throw Object.assign(new Error('Token QR meja tidak valid. Silakan scan ulang QR pada meja.'), { statusCode: 403 });
+        }
+        if (params.targetOrderId) {
+            const targetCheck = await client.query(`SELECT status FROM orders WHERE id = $1`, [params.targetOrderId]);
+            if (targetCheck.rows[0]?.status === 'Selesai') {
+                throw Object.assign(new Error('Nota sebelumnya sudah lunas dan ditutup. Silakan muat ulang halaman QR meja untuk sesi baru.'), { statusCode: 409 });
+            }
+        }
+        const menuIds = [...new Set(params.items.map((i) => i.menuId))];
+        const menuRes = await client.query(`SELECT id, name, price, image_url, is_active, is_deleted
+       FROM menus
+       WHERE id = ANY($1::varchar[])`, [menuIds]);
+        const menuMap = new Map(menuRes.rows.map((m) => [m.id, m]));
+        const validatedItems = [];
+        const unavailableNames = [];
+        for (const reqItem of params.items) {
+            const m = menuMap.get(reqItem.menuId);
+            const qty = Math.max(1, Math.floor(Number(reqItem.quantity) || 1));
+            if (!m || m.is_deleted) {
+                unavailableNames.push(reqItem.menuId);
+            }
+            else if (!m.is_active) {
+                unavailableNames.push(m.name);
+            }
+            else {
+                validatedItems.push({
+                    menuId: m.id,
+                    name: m.name,
+                    price: m.price,
+                    quantity: qty,
+                    image: m.image_url,
+                    note: (reqItem.note ?? '').trim(),
+                });
+            }
+        }
+        if (unavailableNames.length > 0) {
+            throw Object.assign(new Error(`Menu berikut sedang tidak aktif atau habis: ${unavailableNames.join(', ')}`), { statusCode: 400 });
+        }
+        const activeOrderRes = await client.query(`SELECT * FROM orders
+       WHERE table_id = $1 AND status = 'Diproses'
+       FOR UPDATE`, [tableRow.id]);
+        const now = new Date();
+        const wibTime = formatWibTime(now);
+        const cleanCustomerName = (params.customerName ?? '').trim();
+        const cleanOrderNote = (params.note ?? '').trim();
+        let orderRow;
+        let isNewOrder;
+        if (activeOrderRes.rowCount && activeOrderRes.rowCount > 0) {
+            orderRow = activeOrderRes.rows[0];
+            isNewOrder = false;
+            if (params.sessionToken &&
+                !timingSafeEqualString(orderRow.session_token, params.sessionToken)) {
+                console.warn(`[OrderService] Session token mismatch on table ${tableRow.table_number}, verified via physical table QR token.`);
+            }
+            const nextBatch = orderRow.batch_count + 1;
+            for (const item of validatedItems) {
+                await client.query(`INSERT INTO order_items
+            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)`, [
+                    orderRow.id,
+                    item.menuId,
+                    nextBatch,
+                    item.name,
+                    item.price,
+                    item.quantity,
+                    item.image,
+                    item.note,
+                ]);
+            }
+            const sumRes = await client.query(`SELECT COALESCE(SUM(unit_price * quantity), 0)::text AS total
+         FROM order_items
+         WHERE order_id = $1`, [orderRow.id]);
+            const newTotal = Number(sumRes.rows[0]?.total || '0');
+            const combinedNote = cleanOrderNote
+                ? orderRow.note
+                    ? `${orderRow.note} | [Tambahan #${nextBatch}]: ${cleanOrderNote}`
+                    : cleanOrderNote
+                : orderRow.note;
+            const updatedOrderRes = await client.query(`UPDATE orders
+         SET subtotal = $1,
+             total_amount = $1,
+             batch_count = $2,
+             note = $3,
+             customer_name = COALESCE(NULLIF($4, ''), customer_name),
+             is_printed = FALSE,
+             updated_at = NOW()
+         WHERE id = $5
+         RETURNING *`, [newTotal, nextBatch, combinedNote, cleanCustomerName, orderRow.id]);
+            orderRow = updatedOrderRes.rows[0];
+        }
+        else {
+            isNewOrder = true;
+            const dateStamp = formatWibDateStamp(now);
+            const seqRes = await client.query(`SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`);
+            const seqPad = String(Number(seqRes.rows[0]?.nextval || '1')).padStart(3, '0');
+            const newOrderId = `#LN-${dateStamp}-${seqPad}`;
+            const sessionToken = generateSecureToken(24);
+            const initialTotal = validatedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+            const insertedOrderRes = await client.query(`INSERT INTO orders
+          (id, table_id, table_number, session_token, customer_name, status, note,
+           subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
+         VALUES ($1, $2, $3, $4, $5, 'Diproses', $6, $7, 0, $7, 1, FALSE, $8)
+         RETURNING *`, [
+                newOrderId,
+                tableRow.id,
+                tableRow.table_number,
+                sessionToken,
+                cleanCustomerName || null,
+                cleanOrderNote,
+                initialTotal,
+                `${wibTime} WIB`,
+            ]);
+            orderRow = insertedOrderRes.rows[0];
+            for (const item of validatedItems) {
+                await client.query(`INSERT INTO order_items
+            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
+           VALUES ($1, $2, 1, $3, $4, $5, $6, $7, FALSE)`, [
+                    orderRow.id,
+                    item.menuId,
+                    item.name,
+                    item.price,
+                    item.quantity,
+                    item.image,
+                    item.note,
+                ]);
+            }
+        }
+        const updatedTableRes = await client.query(`UPDATE tables
+       SET status = 'Sedang digunakan',
+           active_order_id = $1,
+           cleaning_since = NULL,
+           updated_at = NOW()
+       WHERE id = $2
+       RETURNING *`, [orderRow.id, tableRow.id]);
+        const { rows: allItemRows } = await client.query(`SELECT * FROM order_items
+       WHERE order_id = $1
+       ORDER BY batch_number ASC, created_at ASC, id ASC`, [orderRow.id]);
+        return {
+            order: hydrateOrder(orderRow, allItemRows),
+            table: mapTableRowToDto(updatedTableRes.rows[0]),
+            sessionToken: orderRow.session_token,
+            isNewOrder,
+        };
+    });
+}
+// ============================================================================
+// FITUR KASIR: INPUT PESANAN BARU PER NOMOR MEJA
+// ============================================================================
+export async function createCashierOrder(params) {
+    if (!params.tableIdentifier) {
+        throw Object.assign(new Error('Nomor meja wajib dipilih.'), { statusCode: 400 });
+    }
+    if (!Array.isArray(params.items) || params.items.length === 0) {
+        throw Object.assign(new Error('Minimal 1 item menu wajib dipilih.'), {
+            statusCode: 400,
+        });
+    }
+    await ensureOrderItemsPrintColumn();
+    return withTransaction(async (client) => {
+        const normalizedNum = normalizeTableNumber(params.tableIdentifier);
+        const code = toTableCode(normalizedNum);
+        const tableRes = await client.query(`SELECT * FROM tables
+       WHERE table_number = $1 OR table_code = $2
+       FOR UPDATE`, [normalizedNum, code]);
+        const tableRow = tableRes.rows[0];
+        if (!tableRow) {
+            throw Object.assign(new Error('Meja tidak ditemukan.'), { statusCode: 404 });
+        }
+        if (!tableRow.is_active) {
+            throw Object.assign(new Error('Meja sedang dinonaktifkan dan tidak dapat menerima pesanan.'), { statusCode: 403 });
+        }
+        const menuIds = [...new Set(params.items.map((i) => i.menuId))];
+        const menuRes = await client.query(`SELECT id, name, price, image_url, is_active, is_deleted
+       FROM menus
+       WHERE id = ANY($1::varchar[])`, [menuIds]);
+        const menuMap = new Map(menuRes.rows.map((m) => [m.id, m]));
+        const validatedItems = [];
+        const unavailableNames = [];
+        for (const reqItem of params.items) {
+            const m = menuMap.get(reqItem.menuId);
+            const qty = Math.max(1, Math.floor(Number(reqItem.quantity) || 1));
+            if (!m || m.is_deleted) {
+                unavailableNames.push(reqItem.menuId);
+            }
+            else if (!m.is_active) {
+                unavailableNames.push(m.name);
+            }
+            else {
+                validatedItems.push({
+                    menuId: m.id,
+                    name: m.name,
+                    price: m.price,
+                    quantity: qty,
+                    image: m.image_url,
+                    note: (reqItem.note ?? '').trim(),
+                });
+            }
+        }
+        if (unavailableNames.length > 0) {
+            throw Object.assign(new Error(`Menu berikut sedang tidak aktif atau habis: ${unavailableNames.join(', ')}`), { statusCode: 400 });
+        }
+        const activeOrderRes = await client.query(`SELECT * FROM orders
+       WHERE table_id = $1 AND status = 'Diproses'
+       FOR UPDATE`, [tableRow.id]);
+        const now = new Date();
+        const wibTime = formatWibTime(now);
+        const cleanCustomerName = (params.customerName ?? '').trim();
+        const cleanOrderNote = (params.note ?? '').trim();
+        let orderRow;
+        let isNewOrder;
+        if (activeOrderRes.rowCount && activeOrderRes.rowCount > 0) {
+            orderRow = activeOrderRes.rows[0];
+            isNewOrder = false;
+            const nextBatch = orderRow.batch_count + 1;
+            for (const item of validatedItems) {
+                await client.query(`INSERT INTO order_items
+            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)`, [
+                    orderRow.id,
+                    item.menuId,
+                    nextBatch,
+                    item.name,
+                    item.price,
+                    item.quantity,
+                    item.image,
+                    item.note,
+                ]);
+            }
+            const sumRes = await client.query(`SELECT COALESCE(SUM(unit_price * quantity), 0)::text AS total
+         FROM order_items
+         WHERE order_id = $1`, [orderRow.id]);
+            const newTotal = Number(sumRes.rows[0]?.total || '0');
+            const combinedNote = cleanOrderNote
+                ? orderRow.note
+                    ? `${orderRow.note} | [Tambahan Kasir #${nextBatch}]: ${cleanOrderNote}`
+                    : cleanOrderNote
+                : orderRow.note;
+            const updatedOrderRes = await client.query(`UPDATE orders
+         SET subtotal = $1,
+             total_amount = $1,
+             batch_count = $2,
+             note = $3,
+             customer_name = COALESCE(NULLIF($4, ''), customer_name),
+             is_printed = FALSE,
+             updated_at = NOW()
+         WHERE id = $5
+         RETURNING *`, [newTotal, nextBatch, combinedNote, cleanCustomerName, orderRow.id]);
+            orderRow = updatedOrderRes.rows[0];
+        }
+        else {
+            isNewOrder = true;
+            const dateStamp = formatWibDateStamp(now);
+            const seqRes = await client.query(`SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`);
+            const seqPad = String(Number(seqRes.rows[0]?.nextval || '1')).padStart(3, '0');
+            const newOrderId = `#LN-${dateStamp}-${seqPad}`;
+            const sessionToken = generateSecureToken(24);
+            const initialTotal = validatedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+            const insertedOrderRes = await client.query(`INSERT INTO orders
+          (id, table_id, table_number, session_token, customer_name, status, note,
+           subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
+         VALUES ($1, $2, $3, $4, $5, 'Diproses', $6, $7, 0, $7, 1, FALSE, $8)
+         RETURNING *`, [
+                newOrderId,
+                tableRow.id,
+                tableRow.table_number,
+                sessionToken,
+                cleanCustomerName || null,
+                cleanOrderNote,
+                initialTotal,
+                `${wibTime} WIB`,
+            ]);
+            orderRow = insertedOrderRes.rows[0];
+            for (const item of validatedItems) {
+                await client.query(`INSERT INTO order_items
+            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
+           VALUES ($1, $2, 1, $3, $4, $5, $6, $7, FALSE)`, [
+                    orderRow.id,
+                    item.menuId,
+                    item.name,
+                    item.price,
+                    item.quantity,
+                    item.image,
+                    item.note,
+                ]);
+            }
+        }
+        const updatedTableRes = await client.query(`UPDATE tables
+       SET status = 'Sedang digunakan',
+           active_order_id = $1,
+           cleaning_since = NULL,
+           updated_at = NOW()
+       WHERE id = $2
+       RETURNING *`, [orderRow.id, tableRow.id]);
+        const { rows: allItemRows } = await client.query(`SELECT * FROM order_items
+       WHERE order_id = $1
+       ORDER BY batch_number ASC, created_at ASC, id ASC`, [orderRow.id]);
+        return {
+            order: hydrateOrder(orderRow, allItemRows),
+            table: mapTableRowToDto(updatedTableRes.rows[0]),
+            isNewOrder,
+        };
+    });
+}
+// ============================================================================
+// FITUR KASIR: UBAH ITEM PESANAN MASUK (QTY, HAPUS ITEM, TAMBAH MENU BARU)
+// ============================================================================
+export async function modifyOrderItems(params) {
+    await ensureOrderItemsPrintColumn();
+    return withTransaction(async (client) => {
+        const orderRes = await client.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [params.orderId]);
+        const orderRow = orderRes.rows[0];
+        if (!orderRow) {
+            throw Object.assign(new Error('Pesanan tidak ditemukan.'), { statusCode: 404 });
+        }
+        if (orderRow.status !== 'Diproses') {
+            throw Object.assign(new Error('Hanya pesanan berstatus Diproses yang dapat diubah.'), { statusCode: 409 });
+        }
+        let hasNewAdditions = false;
+        let hasOrderModifications = false;
+        // 1. Hapus item yang dipilih kasir
+        if (Array.isArray(params.removeItemIds) && params.removeItemIds.length > 0) {
+            const delRes = await client.query(`DELETE FROM order_items
+         WHERE order_id = $1 AND id::text = ANY($2::text[])`, [orderRow.id, params.removeItemIds]);
+            if ((delRes.rowCount ?? 0) > 0) {
+                hasOrderModifications = true;
+            }
+        }
+        // 2. Ubah jumlah (quantity) / catatan pada item yang sudah ada
+        if (Array.isArray(params.updateItems)) {
+            for (const upd of params.updateItems) {
+                const rawId = upd.itemId ?? upd.id;
+                const targetItemId = rawId !== undefined && rawId !== null ? String(rawId).trim() : '';
+                const qty = Math.floor(Number(upd.quantity));
+                if (!targetItemId)
+                    continue;
+                if (qty <= 0) {
+                    const delRes = await client.query(`DELETE FROM order_items WHERE order_id = $1 AND id::text = $2::text`, [orderRow.id, targetItemId]);
+                    if ((delRes.rowCount ?? 0) > 0) {
+                        hasOrderModifications = true;
+                    }
+                }
+                else {
+                    const prevRes = await client.query(`SELECT quantity, note FROM order_items WHERE order_id = $1 AND id::text = $2::text`, [orderRow.id, targetItemId]);
+                    if (prevRes.rowCount === 0) {
+                        throw Object.assign(new Error(`Item pesanan (ID: ${targetItemId}) tidak ditemukan untuk diubah jumlahnya.`), { statusCode: 404 });
+                    }
+                    const prevQty = Number(prevRes.rows[0].quantity);
+                    const prevNote = (prevRes.rows[0].note ?? '').trim();
+                    const nextItemNote = upd.note !== undefined ? upd.note.trim() : prevNote;
+                    if (qty > prevQty) {
+                        hasNewAdditions = true;
+                    }
+                    if (qty !== prevQty || nextItemNote !== prevNote) {
+                        hasOrderModifications = true;
+                    }
+                    await client.query(`UPDATE order_items
+             SET quantity = $1::int,
+                 note = $2::text,
+                 is_printed = CASE WHEN $1::int <> $3::int OR $2::text <> $4::text THEN FALSE ELSE is_printed END
+             WHERE order_id = $5 AND id::text = $6::text`, [qty, nextItemNote, prevQty, prevNote, orderRow.id, targetItemId]);
+                }
+            }
+        }
+        // Jika ada perubahan item (edit jumlah/catatan/hapus menu), tandai ulang seluruh item
+        // agar tiket pengganti yang dicetak memuat daftar menu terbaru secara utuh
+        if (hasOrderModifications) {
+            await client.query(`UPDATE order_items
+         SET is_printed = FALSE
+         WHERE order_id = $1`, [orderRow.id]);
+        }
+        // 3. Tambah menu baru ke pesanan aktif
+        let nextBatchCount = orderRow.batch_count;
+        if (Array.isArray(params.addItems) && params.addItems.length > 0) {
+            const menuIds = [...new Set(params.addItems.map((i) => i.menuId))];
+            const menuRes = await client.query(`SELECT id, name, price, image_url, is_active, is_deleted
+         FROM menus
+         WHERE id = ANY($1::varchar[])`, [menuIds]);
+            const menuMap = new Map(menuRes.rows.map((m) => [m.id, m]));
+            if (orderRow.is_printed && !hasOrderModifications) {
+                nextBatchCount = orderRow.batch_count + 1;
+            }
+            for (const addItem of params.addItems) {
+                const m = menuMap.get(addItem.menuId);
+                if (!m || m.is_deleted || !m.is_active) {
+                    throw Object.assign(new Error(`Menu ${m?.name || addItem.menuId} sedang tidak tersedia.`), { statusCode: 400 });
+                }
+                const qty = Math.max(1, Math.floor(Number(addItem.quantity) || 1));
+                hasNewAdditions = true;
+                await client.query(`INSERT INTO order_items
+            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)`, [
+                    orderRow.id,
+                    m.id,
+                    nextBatchCount,
+                    m.name,
+                    m.price,
+                    qty,
+                    m.image_url,
+                    (addItem.note ?? '').trim(),
+                ]);
+            }
+        }
+        // 4. Pastikan minimal masih ada 1 item tersisa di dalam pesanan
+        const countRes = await client.query(`SELECT COUNT(*)::text AS cnt,
+              COALESCE(SUM(unit_price * quantity), 0)::text AS total
+       FROM order_items
+       WHERE order_id = $1`, [orderRow.id]);
+        const remainingCount = Number(countRes.rows[0]?.cnt || '0');
+        if (remainingCount === 0) {
+            throw Object.assign(new Error('Pesanan tidak boleh kosong. Gunakan tombol "Batalkan Pesanan" di halaman detail jika ingin membatalkan seluruh pesanan.'), { statusCode: 400 });
+        }
+        const newTotal = Number(countRes.rows[0]?.total || '0');
+        const nextNote = params.note !== undefined ? params.note.trim() : orderRow.note;
+        const nextIsPrinted = hasNewAdditions || hasOrderModifications ? false : orderRow.is_printed;
+        const updatedOrderRes = await client.query(`UPDATE orders
+       SET subtotal = $1,
+           total_amount = $1,
+           batch_count = $2,
+           note = $3,
+           is_printed = $4,
+           updated_at = NOW()
+       WHERE id = $5
+       RETURNING *`, [newTotal, nextBatchCount, nextNote, nextIsPrinted, orderRow.id]);
+        const { rows: allItemRows } = await client.query(`SELECT * FROM order_items
+       WHERE order_id = $1
+       ORDER BY batch_number ASC, created_at ASC, id ASC`, [orderRow.id]);
+        const tableRes = await client.query(`SELECT * FROM tables WHERE id = $1 LIMIT 1`, [orderRow.table_id]);
+        return {
+            order: hydrateOrder(updatedOrderRes.rows[0], allItemRows),
+            table: tableRes.rows[0] ? mapTableRowToDto(tableRes.rows[0]) : undefined,
+        };
+    });
+}
+// ============================================================================
+// FITUR KASIR: BATALKAN PESANAN & BEBASKAN MEJA
+// ============================================================================
+export async function cancelOrder(orderId, reason) {
+    return withTransaction(async (client) => {
+        const orderRes = await client.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [orderId]);
+        const orderRow = orderRes.rows[0];
+        if (!orderRow) {
+            throw Object.assign(new Error('Pesanan tidak ditemukan.'), { statusCode: 404 });
+        }
+        if (orderRow.status === 'Selesai') {
+            throw Object.assign(new Error('Pesanan yang sudah dibayar tidak dapat dibatalkan.'), { statusCode: 409 });
+        }
+        if (orderRow.status === 'Dibatalkan') {
+            throw Object.assign(new Error('Pesanan ini sudah dibatalkan.'), {
+                statusCode: 409,
+            });
+        }
+        const cleanReason = (reason ?? '').trim();
+        const updatedNote = cleanReason
+            ? orderRow.note
+                ? `${orderRow.note} | [Dibatalkan Kasir]: ${cleanReason}`
+                : `[Dibatalkan Kasir]: ${cleanReason}`
+            : orderRow.note;
+        await client.query(`UPDATE orders
+       SET status = 'Dibatalkan',
+           note = $1,
+           updated_at = NOW()
+       WHERE id = $2`, [updatedNote, orderRow.id]);
+        // Cek apakah masih ada pesanan Diproses lain di meja tersebut
+        const otherActive = await client.query(`SELECT id FROM orders
+       WHERE table_id = $1 AND status = 'Diproses' AND id <> $2
+       LIMIT 1`, [orderRow.table_id, orderRow.id]);
+        let updatedTable;
+        if (otherActive.rowCount && otherActive.rowCount > 0) {
+            const nextActiveId = otherActive.rows[0].id;
+            const tRes = await client.query(`UPDATE tables
+         SET active_order_id = $1, updated_at = NOW()
+         WHERE id = $2
+         RETURNING *`, [nextActiveId, orderRow.table_id]);
+            if (tRes.rows[0])
+                updatedTable = mapTableRowToDto(tRes.rows[0]);
+        }
+        else {
+            const tRes = await client.query(`UPDATE tables
+         SET status = 'Tersedia',
+             active_order_id = NULL,
+             cleaning_since = NULL,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`, [orderRow.table_id]);
+            if (tRes.rows[0])
+                updatedTable = mapTableRowToDto(tRes.rows[0]);
+        }
+        return {
+            orderId: orderRow.id,
+            table: updatedTable,
+        };
+    });
+}
+export async function markOrdersPrinted(orderIds) {
+    if (!Array.isArray(orderIds) || orderIds.length === 0) {
+        throw Object.assign(new Error('Daftar ID pesanan wajib diisi.'), {
+            statusCode: 400,
+        });
+    }
+    await ensureOrderItemsPrintColumn();
+    const nowLabel = `${formatWibTime(new Date())} WIB`;
+    await withTransaction(async (client) => {
+        await client.query(`UPDATE orders
+       SET is_printed = TRUE, printed_at_label = $1, updated_at = NOW()
+       WHERE id = ANY($2::varchar[])`, [nowLabel, orderIds]);
+        await client.query(`UPDATE order_items
+       SET is_printed = TRUE
+       WHERE order_id = ANY($1::varchar[]) AND is_printed = FALSE`, [orderIds]);
+    });
+    const updated = [];
+    for (const id of orderIds) {
+        const o = await getOrderById(id);
+        if (o)
+            updated.push(o);
+    }
+    return updated;
+}
