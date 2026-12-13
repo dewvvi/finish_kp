@@ -345,9 +345,6 @@ export function App() {
               }}
               onPrintSelectedOrders={(selected) => setOrderTicketOrders(selected)}
               onOpenCreateOrder={() => setCreateOrderModalOpen(true)}
-              onModifyOrder={async (orderId, payload) => {
-                await modifyOrderItems(orderId, payload);
-              }}
             />
           ) : activeTab === 'tables' ? (
             <TableStatusPage
