@@ -393,12 +393,6 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                   {formatRupiah(order.totalAmount)}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[#7D6652]">
-                <span>Pajak Resto (PB1 10%)</span>
-                <span className="font-medium text-[#5C4938] tabular-nums">
-                  Termasuk (Rp0)
-                </span>
-              </div>
               <div className="border-t border-[#EDE3D6] pt-3 flex items-center justify-between">
                 <span className="text-base font-extrabold text-[#2D1B0E]">Total</span>
                 <span className="text-base font-extrabold text-[#2D1B0E] tabular-nums">

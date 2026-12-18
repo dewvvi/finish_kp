@@ -169,7 +169,7 @@ export const ReceiptScreen: React.FC<ReceiptScreenProps> = ({
 
         drawMetaRow('No. Pesanan', receipt.orderNumber);
         drawMetaRow('Meja', receipt.tableNumber);
-        drawMetaRow('Tanggal', receipt.createdAt, false);
+        drawMetaRow('Waktu', receipt.createdAt, false);
 
         // Divider
         y += 4;
@@ -373,7 +373,7 @@ export const ReceiptScreen: React.FC<ReceiptScreenProps> = ({
                 <span className="font-bold text-[#3D271D]">{receipt.tableNumber}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span>Tanggal</span>
+                <span>Waktu</span>
                 <span className="font-medium text-[#3D271D]">{receipt.createdAt}</span>
               </div>
             </div>

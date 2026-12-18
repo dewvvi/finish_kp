@@ -85,6 +85,32 @@ export interface BackendOrderDTO {
   batchCount?: number;
 }
 
+function formatReceiptDateTime(iso: string | undefined, fallback: string): string {
+  if (!iso) return fallback;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return fallback;
+
+  const datePart = new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })
+    .format(date)
+    .replace(/\./g, '');
+
+  const timePart = new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+    .format(date)
+    .replace('.', ':');
+
+  return `${datePart}, ${timePart} WIB`;
+}
+
 export function mapBackendOrderToReceipt(
   order: BackendOrderDTO,
   menuMap: Map<string, MenuItem>
@@ -113,7 +139,7 @@ export function mapBackendOrderToReceipt(
   return {
     orderNumber: order.id,
     tableNumber: order.tableNumber,
-    createdAt: order.createdAtLabel,
+    createdAt: formatReceiptDateTime(order.createdAtIso, order.createdAtLabel),
     items: mappedItems,
     total: order.totalAmount,
     status: order.status === 'Selesai' ? 'Selesai' : 'Menunggu Pembayaran',
