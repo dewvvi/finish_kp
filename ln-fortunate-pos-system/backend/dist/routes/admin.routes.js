@@ -146,10 +146,11 @@ adminRouter.get('/menu/active', async (_req, res, next) => {
 // --- Manajemen Pesanan oleh Kasir (Buat Baru, Ubah Item, Batalkan) ---
 adminRouter.post('/orders', async (req, res, next) => {
     try {
-        const { tableNumber, customerName, note, items } = req.body;
+        const { tableNumber, customerName, customerPhone, note, items } = req.body;
         const result = await createCashierOrder({
             tableIdentifier: tableNumber ?? '',
             customerName,
+            customerPhone,
             note,
             items: items ?? [],
         });
@@ -261,8 +262,8 @@ adminRouter.get('/tables', async (_req, res, next) => {
 });
 adminRouter.post('/tables', async (req, res, next) => {
     try {
-        const { number, capacity } = req.body;
-        const created = await createTable({ number, capacity });
+        const { number, capacity, floor } = req.body;
+        const created = await createTable({ number, capacity, floor });
         sseHub.broadcast({ type: 'table:created', payload: created });
         res.status(201).json(created);
     }
@@ -272,10 +273,11 @@ adminRouter.post('/tables', async (req, res, next) => {
 });
 adminRouter.put('/tables/:number', async (req, res, next) => {
     try {
-        const { number, capacity, isActive } = req.body;
+        const { number, capacity, floor, isActive } = req.body;
         const updated = await updateTable(getParam(req.params.number), {
             number,
             capacity,
+            floor,
             isActive,
         });
         sseHub.broadcast({ type: 'table:updated', payload: updated });

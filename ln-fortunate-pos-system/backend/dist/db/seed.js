@@ -1146,9 +1146,11 @@ export async function seedDatabase() {
             const num = normalizeTableNumber(tbl.number);
             const code = toTableCode(num);
             const token = generateSecureToken(24);
-            await client.query(`INSERT INTO tables (table_code, table_number, capacity, qr_token, status, is_active)
-         VALUES ($1, $2, $3, $4, 'Tersedia', TRUE)
-         ON CONFLICT (table_number) DO NOTHING`, [code, num, tbl.capacity, token]);
+            const numericNum = parseInt(num, 10);
+            const floor = numericNum >= 6 && numericNum <= 14 ? 2 : 1;
+            await client.query(`INSERT INTO tables (table_code, table_number, floor, capacity, qr_token, status, is_active)
+         VALUES ($1, $2, $3, $4, $5, 'Tersedia', TRUE)
+         ON CONFLICT (table_number) DO NOTHING`, [code, num, floor, tbl.capacity, token]);
         }
     });
     console.log(`[Seed] Seeded ${INITIAL_CATEGORIES.length} categories, ${FULL_MENUS.length} menus, and ${INITIAL_TABLES.length} tables.`);

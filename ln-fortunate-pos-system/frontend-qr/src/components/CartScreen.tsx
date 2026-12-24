@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CartItem, OrderReceipt } from '../types';
 import { formatRupiah } from '../data/menuData';
 import { TableBadge, TableIcon } from './TableBadge';
@@ -17,6 +17,17 @@ import {
   ChevronUp,
 } from 'lucide-react';
 
+function normalizeLocalPhoneDigits(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('62')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0')) {
+    digits = digits.replace(/^0+/, '');
+  }
+  return digits.slice(0, 13);
+}
+
 interface CartScreenProps {
   tableNumber: string;
   cart: CartItem[];
@@ -24,7 +35,10 @@ interface CartScreenProps {
   onBack: () => void;
   onUpdateQuantity: (itemId: string, change: number) => void;
   onRemoveItem: (itemId: string) => void;
-  onConfirmOrder: () => void;
+  onConfirmOrder: (customerData: {
+    customerName: string;
+    customerPhone: string;
+  }) => void;
   onNavigateToCatalog: () => void;
   onViewReceipt: () => void;
 }
@@ -42,6 +56,31 @@ export const CartScreen: React.FC<CartScreenProps> = ({
 }) => {
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [showPreviousOrder, setShowPreviousOrder] = useState(false);
+  const lockedCustomerName = existingReceipt?.customerName?.trim() ?? '';
+  const lockedCustomerPhone = existingReceipt?.customerPhone?.trim() ?? '';
+  const hasLockedName = lockedCustomerName.length > 0;
+  const hasLockedPhone = lockedCustomerPhone.length > 0;
+
+  const [customerName, setCustomerName] = useState(lockedCustomerName);
+  const [customerPhoneDigits, setCustomerPhoneDigits] = useState(
+    normalizeLocalPhoneDigits(lockedCustomerPhone)
+  );
+
+  useEffect(() => {
+    if (lockedCustomerName) {
+      setCustomerName(lockedCustomerName);
+    }
+    if (lockedCustomerPhone) {
+      setCustomerPhoneDigits(normalizeLocalPhoneDigits(lockedCustomerPhone));
+    }
+  }, [existingReceipt?.orderNumber, lockedCustomerName, lockedCustomerPhone]);
+
+  const effectiveCustomerName = (hasLockedName ? lockedCustomerName : customerName).trim();
+  const isNameValid =
+    hasLockedName || (effectiveCustomerName.length > 0 && effectiveCustomerName.length <= 100);
+  const isPhoneValid =
+    hasLockedPhone || /^[1-9]\d{8,12}$/.test(customerPhoneDigits);
+  const canConfirmOrder = isNameValid && isPhoneValid;
 
   const totalPrice = cart.reduce(
     (sum, item) => sum + item.item.price * item.quantity,
@@ -55,8 +94,14 @@ export const CartScreen: React.FC<CartScreenProps> = ({
   const newItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const handleConfirmYes = () => {
+    if (!canConfirmOrder) return;
     setIsConfirmModalOpen(false);
-    onConfirmOrder();
+    onConfirmOrder({
+      customerName: effectiveCustomerName,
+      customerPhone: hasLockedPhone
+        ? lockedCustomerPhone
+        : `+62${customerPhoneDigits}`,
+    });
   };
 
   return (
@@ -339,7 +384,7 @@ export const CartScreen: React.FC<CartScreenProps> = ({
           aria-modal="true"
           aria-labelledby="confirm-order-title"
         >
-          <div className="bg-[#FAF7F2] rounded-3xl w-full max-w-sm p-6 shadow-2xl border border-[#EBE1D2] animate-in zoom-in-95 duration-150">
+          <div className="bg-[#FAF7F2] rounded-3xl w-full max-w-sm max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-[#EBE1D2] animate-in zoom-in-95 duration-150">
             {/* Header */}
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -371,6 +416,79 @@ export const CartScreen: React.FC<CartScreenProps> = ({
               <span className="font-serif-brand font-bold text-sm">
                 Meja {tableNumber}
               </span>
+            </div>
+
+            {/* Customer Identity (Required on first order, locked on additional order) */}
+            <div className="mt-3.5 space-y-2.5">
+              <div>
+                <label
+                  htmlFor="qr-customer-name"
+                  className="block text-[11px] font-bold text-[#3D271D] mb-1"
+                >
+                  Nama Pelanggan {!hasLockedName && <span className="text-[#B44C32]">*</span>}
+                </label>
+                <input
+                  id="qr-customer-name"
+                  type="text"
+                  maxLength={100}
+                  value={hasLockedName ? lockedCustomerName : customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  disabled={hasLockedName}
+                  placeholder="Masukkan nama Anda"
+                  className={`w-full rounded-xl border px-3 py-2 text-xs text-[#3D271D] placeholder:text-[#9A887A] focus:outline-none ${hasLockedName
+                    ? 'bg-[#F3ECE0] border-[#E7DDCF] text-[#5C4938] cursor-not-allowed'
+                    : 'bg-white border-[#E0D4C3] focus:border-[#3D271D]'
+                    }`}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="qr-customer-phone"
+                  className="block text-[11px] font-bold text-[#3D271D] mb-1"
+                >
+                  Nomor Telepon {!hasLockedPhone && <span className="text-[#B44C32]">*</span>}
+                </label>
+                <div
+                  className={`flex items-center rounded-xl border overflow-hidden ${hasLockedPhone
+                    ? 'bg-[#F3ECE0] border-[#E7DDCF]'
+                    : 'bg-white border-[#E0D4C3] focus-within:border-[#3D271D]'
+                    }`}
+                >
+                  <span className="px-3 py-2 text-xs font-bold text-[#3D271D] bg-[#F3ECE0] border-r border-[#E0D4C3] select-none shrink-0">
+                    +62
+                  </span>
+                  <input
+                    id="qr-customer-phone"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel-national"
+                    value={
+                      hasLockedPhone
+                        ? normalizeLocalPhoneDigits(lockedCustomerPhone)
+                        : customerPhoneDigits
+                    }
+                    onChange={(e) =>
+                      setCustomerPhoneDigits(normalizeLocalPhoneDigits(e.target.value))
+                    }
+                    disabled={hasLockedPhone}
+                    placeholder="81234567890"
+                    className={`w-full px-3 py-2 text-xs text-[#3D271D] placeholder:text-[#9A887A] bg-transparent focus:outline-none tabular-nums ${hasLockedPhone ? 'text-[#5C4938] cursor-not-allowed' : ''
+                      }`}
+                  />
+                </div>
+                {!hasLockedPhone && customerPhoneDigits.length > 0 && !isPhoneValid && (
+                  <p className="mt-1 text-[10px] text-[#B44C32]">
+                    Masukkan 9–13 digit nomor setelah +62 (contoh: 81234567890).
+                  </p>
+                )}
+              </div>
+
+              {(hasLockedName || hasLockedPhone) && (
+                <p className="text-[10px] text-[#6F5C4F]">
+                  Otomatis menggunakan data dari pesanan pertama pada sesi meja ini.
+                </p>
+              )}
             </div>
 
             {/* Section Label when confirming additional order separately */}
@@ -439,21 +557,22 @@ export const CartScreen: React.FC<CartScreenProps> = ({
               )}
             </div>
 
-            {/* Action Buttons: Cancel & Yes */}
+            {/* Action Buttons: Tidak & Ya */}
             <div className="mt-5 flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setIsConfirmModalOpen(false)}
                 className="flex-1 py-3 px-4 rounded-full text-xs font-semibold text-[#3D271D] bg-[#EFE6D8] hover:bg-[#E5D9C7] border border-[#E4D7C4] transition-colors cursor-pointer"
               >
-                Cancel
+                Tidak
               </button>
               <button
                 type="button"
                 onClick={handleConfirmYes}
-                className="flex-1 py-3 px-4 rounded-full text-xs font-semibold text-white bg-[#3D271D] hover:bg-[#2C1911] shadow-md shadow-[#3D271D]/15 transition-colors cursor-pointer"
+                disabled={!canConfirmOrder}
+                className="flex-1 py-3 px-4 rounded-full text-xs font-semibold text-white bg-[#3D271D] hover:bg-[#2C1911] shadow-md shadow-[#3D271D]/15 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#3D271D]"
               >
-                Yes
+                Ya
               </button>
             </div>
           </div>

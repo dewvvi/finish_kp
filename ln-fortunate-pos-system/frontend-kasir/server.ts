@@ -732,9 +732,9 @@ async function startServer() {
 
     const table = state.tables.find((t) => t.number === order.tableNumber);
     if (table && (table.activeOrderId === order.id || table.status === 'Sedang digunakan')) {
-      table.status = 'Menunggu Dibersihkan';
+      table.status = 'Tersedia';
       table.activeOrderId = undefined;
-      table.cleaningSince = nowTime;
+      table.cleaningSince = undefined;
     }
 
     saveState(state);
@@ -779,8 +779,8 @@ async function startServer() {
       number !== undefined && String(number).trim() !== ''
         ? String(number).trim().padStart(2, '0')
         : String(
-            state.tables.reduce((max, t) => Math.max(max, Number(t.number) || 0), 0) + 1
-          ).padStart(2, '0');
+          state.tables.reduce((max, t) => Math.max(max, Number(t.number) || 0), 0) + 1
+        ).padStart(2, '0');
 
     if (state.tables.some((t) => t.number === nextNum)) {
       res.status(409).json({ error: `Meja ${nextNum} sudah terdaftar.` });
@@ -832,9 +832,6 @@ async function startServer() {
     if (status === 'Tersedia') {
       table.activeOrderId = undefined;
       table.cleaningSince = undefined;
-    } else if (status === 'Menunggu Dibersihkan') {
-      table.activeOrderId = undefined;
-      table.cleaningSince = formatWibTime(new Date());
     }
 
     saveState(state);

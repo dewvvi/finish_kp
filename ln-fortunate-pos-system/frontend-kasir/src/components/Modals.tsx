@@ -14,7 +14,7 @@ interface AddTableModalProps {
   isOpen: boolean;
   suggestedNumber: string;
   onClose: () => void;
-  onAdd: (number: string, capacity: number) => Promise<void>;
+  onAdd: (number: string, capacity: number, floor: 1 | 2) => Promise<void>;
 }
 
 export const AddTableModal: React.FC<AddTableModalProps> = ({
@@ -25,12 +25,14 @@ export const AddTableModal: React.FC<AddTableModalProps> = ({
 }) => {
   const [tableNumber, setTableNumber] = useState(suggestedNumber);
   const [capacity, setCapacity] = useState('4');
+  const [floor, setFloor] = useState<1 | 2>(1);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setTableNumber(suggestedNumber);
+      setFloor(1);
       setCapacity('4');
       setErrorMsg(null);
     }
@@ -47,7 +49,7 @@ export const AddTableModal: React.FC<AddTableModalProps> = ({
     setIsSaving(true);
     setErrorMsg(null);
     try {
-      await onAdd(tableNumber.trim(), Number(capacity) || 4);
+      await onAdd(tableNumber.trim(), Number(capacity) || 4, floor);
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menambahkan meja.');
@@ -98,6 +100,27 @@ export const AddTableModal: React.FC<AddTableModalProps> = ({
 
           <div>
             <label className="block text-xs font-bold text-[#2D1B0E] mb-1.5">
+              Lokasi Lantai
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              {([1, 2] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setFloor(option)}
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold transition cursor-pointer ${floor === option
+                      ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
+                      : 'border-[#DFD2C3] bg-[#FCF9F4] text-[#3D2514] hover:bg-[#F5EDE2]'
+                    }`}
+                >
+                  Lantai {option}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[#2D1B0E] mb-1.5">
               Kapasitas Kursi (Orang)
             </label>
             <div className="flex items-center rounded-xl border border-[#DFD2C3] px-3.5 py-2.5">
@@ -138,7 +161,7 @@ interface EditTableModalProps {
   onClose: () => void;
   onSave: (
     currentNumber: string,
-    payload: { number: string; capacity: number }
+    payload: { number: string; capacity: number; floor: 1 | 2 }
   ) => Promise<void>;
 }
 
@@ -149,6 +172,7 @@ export const EditTableModal: React.FC<EditTableModalProps> = ({
 }) => {
   const [tableNumber, setTableNumber] = useState('');
   const [capacity, setCapacity] = useState('4');
+  const [floor, setFloor] = useState<1 | 2>(1);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -156,6 +180,7 @@ export const EditTableModal: React.FC<EditTableModalProps> = ({
     if (table) {
       setTableNumber(table.number);
       setCapacity(String(table.capacity || 4));
+      setFloor(table.floor === 2 ? 2 : 1);
       setErrorMsg(null);
     }
   }, [table]);
@@ -176,6 +201,7 @@ export const EditTableModal: React.FC<EditTableModalProps> = ({
       await onSave(table.number, {
         number: tableNumber.trim(),
         capacity: Number(capacity) || 4,
+        floor,
       });
       onClose();
     } catch (err) {
@@ -221,7 +247,6 @@ export const EditTableModal: React.FC<EditTableModalProps> = ({
             <input
               type="text"
               value={tableNumber}
-              disabled={isOccupied}
               onChange={(e) => setTableNumber(e.target.value)}
               placeholder="Contoh: 18"
               className="w-full rounded-xl border border-[#DFD2C3] px-3.5 py-2.5 text-sm font-bold text-[#2D1B0E] tabular-nums focus:border-[#6B4226] focus:outline-none focus:ring-2 focus:ring-[#6B4226]/20 disabled:bg-[#F5EFE6] disabled:text-[#8C7362]"
@@ -231,6 +256,27 @@ export const EditTableModal: React.FC<EditTableModalProps> = ({
                 Nomor meja tidak dapat diubah saat meja sedang memiliki pesanan aktif.
               </p>
             )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[#2D1B0E] mb-1.5">
+              Lokasi Lantai
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              {([1, 2] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setFloor(option)}
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold transition cursor-pointer ${floor === option
+                      ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
+                      : 'border-[#DFD2C3] bg-[#FCF9F4] text-[#3D2514] hover:bg-[#F5EDE2]'
+                    }`}
+                >
+                  Lantai {option}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div>
@@ -275,8 +321,36 @@ interface ReceiptModalProps {
   onClose: () => void;
 }
 
+interface ReceiptLineItem {
+  key: string;
+  name: string;
+  price: number;
+  quantity: number;
+}
+
+function aggregateReceiptItems(items: Order['items']): ReceiptLineItem[] {
+  const map = new Map<string, ReceiptLineItem>();
+  for (const item of items) {
+    const baseKey = item.menuId || item.name.trim().toLowerCase();
+    const key = `${baseKey}::${item.price}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.quantity += item.quantity;
+    } else {
+      map.set(key, {
+        key,
+        name: item.name,
+        price: item.price,
+        quantity: item.quantity,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({ order, onClose }) => {
   if (!order) return null;
+  const receiptItems = aggregateReceiptItems(order.items);
 
   return (
     <div
@@ -339,8 +413,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ order, onClose }) =>
           <div className="my-3 border-t border-dashed border-[#D6C7B6]" />
 
           <div className="space-y-2 text-xs">
-            {order.items.map((item, i) => (
-              <div key={i} className="flex justify-between gap-2">
+            {receiptItems.map((item) => (
+              <div key={item.key} className="flex justify-between gap-2">
                 <div>
                   <div className="font-semibold">{item.name}</div>
                   <div className="text-[11px] text-[#7D6652] tabular-nums">
@@ -450,6 +524,18 @@ interface OrderTicketModalProps {
   orders: Order[];
   onClose: () => void;
   onMarkPrinted: (orderIds: string[]) => Promise<void>;
+}
+
+function splitItemNoteLines(rawNote: string): string[] {
+  const trimmed = rawNote.trim();
+  if (!trimmed) return [];
+  if (trimmed.includes(' | ')) {
+    return trimmed
+      .split(' | ')
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
+  return [trimmed];
 }
 
 export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
@@ -672,11 +758,40 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
                               </span>
                             )}
                           </div>
-                          {item.note.length > 0 && (
-                            <div className="mt-1 rounded-lg bg-[#FDF3E3] border border-[#EED9B7] px-2 py-1 text-[11px] font-semibold text-[#5C381E]">
-                              Catatan: “{item.note}”
-                            </div>
-                          )}
+                          {item.note.length > 0 && (() => {
+                            const noteLines = splitItemNoteLines(item.note);
+                            if (noteLines.length === 0) return null;
+
+                            return (
+                              <div className="mt-1 rounded-lg bg-[#FDF3E3] border border-[#EED9B7] px-2.5 py-1.5 text-[11px] font-semibold text-[#5C381E]">
+                                {noteLines.length > 1 ? (
+                                  <>
+                                    <div className="text-[10px] font-bold text-[#8C5B1A]">
+                                      Catatan:
+                                    </div>
+                                    <div className="mt-0.5 space-y-0.5">
+                                      {noteLines.map((line, noteIdx) => (
+                                        <div
+                                          key={noteIdx}
+                                          className="flex items-start gap-1.5 whitespace-normal break-words"
+                                        >
+                                          <span aria-hidden="true" className="text-[#8C5B1A]">
+                                            •
+                                          </span>
+                                          <span>{line}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="whitespace-normal break-words">
+                                    <span className="text-[#8C5B1A]">Catatan:</span>{' '}
+                                    {noteLines[0]}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                         <span className="shrink-0 rounded-full bg-[#F5EDE2] px-2 py-0.5 font-extrabold text-[#2D1B0E] tabular-nums">
                           x{item.quantity}

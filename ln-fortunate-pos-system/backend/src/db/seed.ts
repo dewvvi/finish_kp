@@ -1332,15 +1332,17 @@ export async function seedDatabase(): Promise<void> {
     }
 
     // 4. Seed 17 tables with unique cryptographic QR tokens (keep existing tokens untouched)
-    for (const tbl of INITIAL_TABLES) {
+for (const tbl of INITIAL_TABLES) {
       const num = normalizeTableNumber(tbl.number);
       const code = toTableCode(num);
       const token = generateSecureToken(24);
+      const numericNum = parseInt(num, 10);
+      const floor = numericNum >= 6 && numericNum <= 14 ? 2 : 1;
       await client.query(
-        `INSERT INTO tables (table_code, table_number, capacity, qr_token, status, is_active)
-         VALUES ($1, $2, $3, $4, 'Tersedia', TRUE)
+        `INSERT INTO tables (table_code, table_number, floor, capacity, qr_token, status, is_active)
+         VALUES ($1, $2, $3, $4, $5, 'Tersedia', TRUE)
          ON CONFLICT (table_number) DO NOTHING`,
-        [code, num, tbl.capacity, token]
+        [code, num, floor, tbl.capacity, token]
       );
     }
   });

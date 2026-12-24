@@ -4,6 +4,7 @@ import {
   Filter,
   Pencil,
   Plus,
+  Trash2,
   UtensilsCrossed,
   XCircle,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ interface MenuManagementPageProps {
   onOpenAddMenu: () => void;
   onOpenEditMenu: (item: MenuItem) => void;
   onToggleAvailability: (id: string) => Promise<void>;
+  onDeleteMenu: (id: string) => Promise<void>;
 }
 
 export const MenuManagementPage: React.FC<MenuManagementPageProps> = ({
@@ -28,8 +30,10 @@ export const MenuManagementPage: React.FC<MenuManagementPageProps> = ({
   onOpenAddMenu,
   onOpenEditMenu,
   onToggleAvailability,
+  onDeleteMenu,
 }) => {
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   const categoryNames = useMemo(() => {
@@ -66,6 +70,24 @@ export const MenuManagementPage: React.FC<MenuManagementPageProps> = ({
       await onToggleAvailability(id);
     } finally {
       setTogglingId(null);
+    }
+  };
+
+  const handleDelete = async (item: MenuItem) => {
+    if (
+      !window.confirm(
+        `Hapus menu "${item.name}" dari daftar menu?\n\nRiwayat pesanan dan laporan penjualan lama tetap aman.`
+      )
+    ) {
+      return;
+    }
+    setDeletingId(item.id);
+    try {
+      await onDeleteMenu(item.id);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Gagal menghapus menu.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -178,21 +200,35 @@ export const MenuManagementPage: React.FC<MenuManagementPageProps> = ({
               </div>
 
               {/* Divider + Action Buttons */}
-              <div className="mt-3 pt-3 border-t border-[#F0E6D8] flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => onOpenEditMenu(item)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#E2D4C3] bg-[#FAF6F0] px-3.5 py-1.5 text-xs font-bold text-[#4A3220] transition hover:bg-[#EFE4D6] cursor-pointer whitespace-nowrap"
-                >
-                  <Pencil className="w-3 h-3" />
-                  <span>Edit</span>
-                </button>
+              <div className="mt-3 pt-3 border-t border-[#F0E6D8] flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={deletingId === item.id}
+                    onClick={() => onOpenEditMenu(item)}
+                    className="inline-flex items-center justify-center gap-1 rounded-full border border-[#E2D4C3] bg-[#FAF6F0] px-2.5 py-1.5 text-xs font-bold text-[#4A3220] transition hover:bg-[#EFE4D6] cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={deletingId === item.id}
+                    onClick={() => handleDelete(item)}
+                    title={`Hapus menu ${item.name}`}
+                    aria-label={`Hapus menu ${item.name}`}
+                    className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-[#EED2CC] bg-[#FDF5F3] text-[#9C5A4C] transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
                 <button
                   type="button"
-                  disabled={togglingId === item.id}
+                  disabled={togglingId === item.id || deletingId === item.id}
                   onClick={() => handleToggle(item.id)}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                  className={`inline-flex items-center justify-center gap-1 rounded-full border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap disabled:opacity-60 ${
                     item.isActive
                       ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E] hover:bg-[#E1F7E9]'
                       : 'border-[#F5C2C2] bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2]'

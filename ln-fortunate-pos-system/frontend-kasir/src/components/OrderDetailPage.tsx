@@ -72,6 +72,13 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
 
   const totalItemsQty = order.items.reduce((acc, item) => acc + item.quantity, 0);
   const isDone = order.status === 'Selesai';
+  const hasAlreadyPrintedItems = order.items.some((i) =>
+    typeof i.isPrinted === 'boolean' ? i.isPrinted : false
+  );
+  const hasUnprintedItems = order.items.some((i) =>
+    typeof i.isPrinted === 'boolean' ? !i.isPrinted : false
+  );
+  const hasMixedPrintStatus = hasAlreadyPrintedItems && hasUnprintedItems;
 
   const paymentOptions: Array<{
     id: PaymentMethod;
@@ -181,21 +188,37 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
               <p className="mt-1 text-xs text-[#7D6652]">
                 Kode Pemesanan:{' '}
                 <strong className="font-bold text-[#2D1B0E] font-code">{order.id}</strong>
-                {order.customerName && (
-                  <>
-                    {' '}
-                    · Pemesan:{' '}
-                    <strong className="font-bold text-[#2D1B0E]">{order.customerName}</strong>
-                  </>
-                )}
               </p>
+              {(order.customerName || order.customerPhone) && (
+                <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#7D6652]">
+                  {order.customerName && (
+                    <span>
+                      Nama:{' '}
+                      <strong className="font-bold text-[#2D1B0E]">
+                        {order.customerName}
+                      </strong>
+                    </span>
+                  )}
+                  {order.customerName && order.customerPhone && (
+                    <span className="text-[#C4B2A0]">|</span>
+                  )}
+                  {order.customerPhone && (
+                    <span>
+                      No. Telp:{' '}
+                      <strong className="font-bold text-[#2D1B0E] tabular-nums">
+                        {order.customerPhone}
+                      </strong>
+                    </span>
+                  )}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold whitespace-nowrap ${order.isPrinted
-                    ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E]'
-                    : 'border-[#EDD39B] bg-[#FDF6EB] text-[#784A0A]'
+                  ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E]'
+                  : 'border-[#EDD39B] bg-[#FDF6EB] text-[#784A0A]'
                   }`}
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -253,11 +276,19 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                 const imgBroken = failedImages[itemKey];
                 const itemIdStr = item.id !== undefined && item.id !== null ? String(item.id) : '';
                 const isBusy = Boolean(itemIdStr && updatingItemId === itemIdStr);
+                const isItemPrinted =
+                  typeof item.isPrinted === 'boolean'
+                    ? item.isPrinted
+                    : Boolean(order.isPrinted);
+                const cleanItemNote = (item.note ?? '').trim();
 
                 return (
                   <div
                     key={itemKey}
-                    className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 rounded-xl border border-[#EDE3D6] bg-[#FCF8F3] px-4 py-3"
+                    className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 rounded-xl border px-4 py-3 ${!isDone && hasMixedPrintStatus && !isItemPrinted
+                      ? 'border-[#EDD39B] bg-[#FFFBF2]'
+                      : 'border-[#EDE3D6] bg-[#FCF8F3]'
+                      }`}
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-[#E5D9CA] bg-[#F4ECE1] flex items-center justify-center">
@@ -279,20 +310,63 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="text-sm font-bold text-[#2D1B0E] truncate">
-                          {item.name}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-bold text-[#2D1B0E] break-words">
+                            {item.name}
+                          </span>
+                          {!isDone && hasMixedPrintStatus && (
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${isItemPrinted
+                                ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E]'
+                                : 'border-[#EDD39B] bg-[#FDF1D6] text-[#784A0A]'
+                                }`}
+                            >
+                              {isItemPrinted ? 'Sudah Dicetak' : 'Baru • Belum Dicetak'}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 text-xs text-[#7D6652] tabular-nums">
                           {formatRupiah(item.price)} / porsi
                         </div>
-                        {item.note && (
-                          <div className="mt-0.5 text-[11px] italic text-[#8A6A4B] truncate">
-                            Catatan: {item.note}
-                          </div>
-                        )}
+                        {cleanItemNote.length > 0 && (() => {
+                          const noteLines = cleanItemNote
+                            .split(' | ')
+                            .map((part) => part.trim())
+                            .filter(Boolean);
+                          if (noteLines.length === 0) return null;
+
+                          return (
+                            <div className="mt-1.5 inline-block max-w-full rounded-lg border border-[#EED9B7] bg-[#FDF3E3] px-2.5 py-1.5 text-[11px] font-semibold text-[#5C381E]">
+                              {noteLines.length > 1 ? (
+                                <>
+                                  <div className="text-[10px] font-bold text-[#8C5B1A]">
+                                    Catatan:
+                                  </div>
+                                  <div className="mt-0.5 space-y-0.5">
+                                    {noteLines.map((line, noteIdx) => (
+                                      <div
+                                        key={noteIdx}
+                                        className="flex items-start gap-1.5 whitespace-normal break-words"
+                                      >
+                                        <span aria-hidden="true" className="text-[#8C5B1A]">
+                                          •
+                                        </span>
+                                        <span>{line}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="whitespace-normal break-words">
+                                  <span className="text-[#8C5B1A]">Catatan:</span>{' '}
+                                  {noteLines[0]}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
-
                     <div className="flex items-center gap-3 ml-auto shrink-0">
                       {!isDone && item.id ? (
                         <div className="flex items-center gap-1.5 rounded-full border border-[#E2D4C3] bg-white px-2 py-1">
@@ -343,24 +417,6 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                   </div>
                 );
               })}
-            </div>
-
-            {/* Catatan Khusus Pelanggan */}
-            <div className="mt-6">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#2D1B0E] mb-2.5">
-                <BookOpen className="w-3.5 h-3.5 text-[#5C381E]" />
-                <span>Catatan Khusus Pelanggan</span>
-              </div>
-              <div className="flex items-center gap-3 rounded-xl border border-[#F0DFCA] bg-[#FDF5EA] px-4 py-3.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#784A0A] border border-[#EADACA]">
-                  <BookOpen className="w-3.5 h-3.5" />
-                </div>
-                <p className="text-xs sm:text-sm italic text-[#5C4328]">
-                  {order.note
-                    ? `“${order.note}”`
-                    : 'Tidak ada catatan khusus dari pelanggan.'}
-                </p>
-              </div>
             </div>
           </div>
         </div>
@@ -416,8 +472,8 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                       disabled={isDone}
                       onClick={() => setSelectedPayment(option.id)}
                       className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-bold transition cursor-pointer disabled:cursor-default ${active
-                          ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
-                          : 'border-[#E5D7C6] bg-[#FCF8F3] text-[#4A3220] hover:bg-[#F4EAE0]'
+                        ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
+                        : 'border-[#E5D7C6] bg-[#FCF8F3] text-[#4A3220] hover:bg-[#F4EAE0]'
                         }`}
                     >
                       {option.icon}

@@ -17,6 +17,7 @@ interface OrderRow {
   table_number: string;
   session_token: string;
   customer_name: string | null;
+  customer_phone: string | null;
   status: 'Diproses' | 'Selesai' | 'Dibatalkan';
   note: string;
   subtotal: number;
@@ -29,6 +30,30 @@ interface OrderRow {
   printed_at_label: string | null;
   created_at_label: string;
   created_at: Date;
+}
+
+function normalizeCustomerPhone(raw?: string): {
+  provided: boolean;
+  valid: boolean;
+  normalized: string;
+} {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return { provided: false, valid: false, normalized: '' };
+
+  let digits = trimmed.replace(/\D/g, '');
+  if (digits.startsWith('62')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0')) {
+    digits = digits.replace(/^0+/, '');
+  }
+
+  const valid = /^[1-9]\d{8,12}$/.test(digits);
+  return {
+    provided: true,
+    valid,
+    normalized: valid ? `+62${digits}` : '',
+  };
 }
 
 interface OrderItemRow {
@@ -80,6 +105,7 @@ function hydrateOrder(row: OrderRow, itemRows: OrderItemRow[]): Order {
     tableNumber: row.table_number,
     tableCode: toTableCode(row.table_number),
     customerName: row.customer_name ?? undefined,
+    customerPhone: row.customer_phone ?? undefined,
     status: row.status,
     createdAtLabel: row.created_at_label,
     createdAtIso: row.created_at.toISOString(),
@@ -92,6 +118,162 @@ function hydrateOrder(row: OrderRow, itemRows: OrderItemRow[]): Order {
     isPrinted: row.is_printed,
     printedAtLabel: row.printed_at_label ?? undefined,
   };
+}
+
+type TxClient = Parameters<Parameters<typeof withTransaction>[0]>[0];
+
+const EMPTY_NOTE_LABEL = 'tanpa catatan';
+
+interface NoteVariant {
+  key: string;
+  label: string;
+  qty: number;
+}
+
+function normalizeNoteSegment(raw: string): { key: string; label: string } {
+  const trimmed = raw.replace(/\s+/g, ' ').trim();
+  if (!trimmed || trimmed.toLowerCase() === EMPTY_NOTE_LABEL) {
+    return { key: '', label: EMPTY_NOTE_LABEL };
+  }
+  return { key: trimmed.toLowerCase(), label: trimmed };
+}
+
+function parseNoteVariants(rawNote: string, totalQty: number): NoteVariant[] {
+  const trimmed = rawNote.trim();
+  if (!trimmed) {
+    return [{ key: '', label: EMPTY_NOTE_LABEL, qty: totalQty }];
+  }
+
+  if (trimmed.includes(' | ')) {
+    const parts = trimmed.split(' | ');
+    const parsed: NoteVariant[] = [];
+    let sumQty = 0;
+    let allValid = parts.length >= 2;
+
+    for (const part of parts) {
+      const match = part.trim().match(/^(\d+)\s*x\s+(.+)$/i);
+      if (!match) {
+        allValid = false;
+        break;
+      }
+      const partQty = parseInt(match[1], 10);
+      if (!Number.isFinite(partQty) || partQty <= 0) {
+        allValid = false;
+        break;
+      }
+      const seg = normalizeNoteSegment(match[2]);
+      sumQty += partQty;
+
+      const existing = parsed.find((v) => v.key === seg.key);
+      if (existing) {
+        existing.qty += partQty;
+      } else {
+        parsed.push({ key: seg.key, label: seg.label, qty: partQty });
+      }
+    }
+
+    if (allValid && sumQty === totalQty) {
+      return parsed;
+    }
+  }
+
+  const single = normalizeNoteSegment(trimmed);
+  return [{ key: single.key, label: single.label, qty: totalQty }];
+}
+
+function mergeOrderItemNotes(
+  existingQty: number,
+  existingNote: string,
+  addedQty: number,
+  addedNote: string
+): string {
+  const variants = parseNoteVariants(existingNote, existingQty);
+  const incomingVariants = parseNoteVariants(addedNote, addedQty);
+
+  for (const inc of incomingVariants) {
+    const match = variants.find((v) => v.key === inc.key);
+    if (match) {
+      match.qty += inc.qty;
+    } else {
+      variants.push({ ...inc });
+    }
+  }
+
+  if (variants.length === 1) {
+    return variants[0].key === '' ? '' : variants[0].label;
+  }
+
+  return variants.map((v) => `${v.qty}x ${v.label}`).join(' | ');
+}
+
+async function upsertUnprintedOrderItem(
+  client: TxClient,
+  params: {
+    orderId: string;
+    menuId: string;
+    batchNumber: number;
+    name: string;
+    price: number;
+    quantity: number;
+    image: string;
+    note?: string;
+  }
+): Promise<void> {
+  const cleanIncomingNote = (params.note ?? '').trim();
+
+  const existingRes = await client.query<{
+    id: string;
+    quantity: number;
+    note: string | null;
+  }>(
+    `SELECT id, quantity, note
+     FROM order_items
+     WHERE order_id = $1
+       AND menu_id = $2
+       AND is_printed = FALSE
+       AND unit_price = $3
+     ORDER BY created_at ASC, id ASC
+     LIMIT 1
+     FOR UPDATE`,
+    [params.orderId, params.menuId, params.price]
+  );
+
+  if (existingRes.rowCount && existingRes.rowCount > 0) {
+    const existing = existingRes.rows[0];
+    const currentQty = Number(existing.quantity);
+    const nextQty = currentQty + params.quantity;
+    const mergedNote = mergeOrderItemNotes(
+      currentQty,
+      existing.note ?? '',
+      params.quantity,
+      cleanIncomingNote
+    );
+
+    await client.query(
+      `UPDATE order_items
+       SET quantity = $1,
+           note = $2
+       WHERE id = $3`,
+      [nextQty, mergedNote, existing.id]
+    );
+    return;
+  }
+
+  await client.query(
+    `INSERT INTO order_items
+      (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)`,
+    [
+      params.orderId,
+      params.menuId,
+      params.batchNumber,
+      params.name,
+      params.price,
+      params.quantity,
+      params.image,
+      cleanIncomingNote,
+    ]
+  );
 }
 
 export async function listOrders(limit = 200): Promise<Order[]> {
@@ -175,6 +357,7 @@ export async function submitCustomerOrder(params: {
   sessionToken?: string;
   targetOrderId?: string;
   customerName?: string;
+  customerPhone?: string;
   note?: string;
   items: Array<{ menuId: string; quantity: number; note?: string }>;
 }): Promise<{
@@ -313,6 +496,18 @@ export async function submitCustomerOrder(params: {
     const now = new Date();
     const wibTime = formatWibTime(now);
     const cleanCustomerName = (params.customerName ?? '').trim();
+    const phoneCheck = normalizeCustomerPhone(params.customerPhone);
+    if (cleanCustomerName.length > 100) {
+      throw Object.assign(new Error('Nama pelanggan maksimal 100 karakter.'), {
+        statusCode: 400,
+      });
+    }
+    if (phoneCheck.provided && !phoneCheck.valid) {
+      throw Object.assign(
+        new Error('Format nomor telepon harus diawali +62 dengan 9–13 digit.'),
+        { statusCode: 400 }
+      );
+    }
     const cleanOrderNote = (params.note ?? '').trim();
 
     let orderRow: OrderRow;
@@ -331,24 +526,21 @@ export async function submitCustomerOrder(params: {
         );
       }
 
-      const nextBatch = orderRow.batch_count + 1;
+      const nextBatch = orderRow.is_printed
+        ? orderRow.batch_count + 1
+        : orderRow.batch_count;
 
       for (const item of validatedItems) {
-        await client.query(
-          `INSERT INTO order_items
-            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)`,
-          [
-            orderRow.id,
-            item.menuId,
-            nextBatch,
-            item.name,
-            item.price,
-            item.quantity,
-            item.image,
-            item.note,
-          ]
-        );
+        await upsertUnprintedOrderItem(client, {
+          orderId: orderRow.id,
+          menuId: item.menuId,
+          batchNumber: nextBatch,
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+          image: item.image,
+          note: item.note,
+        });
       }
 
       const sumRes = await client.query<{ total: string }>(
@@ -366,20 +558,39 @@ export async function submitCustomerOrder(params: {
 
       const updatedOrderRes = await client.query<OrderRow>(
         `UPDATE orders
-         SET subtotal = $1,
-             total_amount = $1,
-             batch_count = $2,
-             note = $3,
-             customer_name = COALESCE(NULLIF($4, ''), customer_name),
-             is_printed = FALSE,
-             updated_at = NOW()
-         WHERE id = $5
-         RETURNING *`,
-        [newTotal, nextBatch, combinedNote, cleanCustomerName, orderRow.id]
+    SET subtotal = $1,
+        total_amount = $1,
+        batch_count = $2,
+        note = $3,
+        customer_name = COALESCE(NULLIF(customer_name, ''), NULLIF($4, '')),
+        customer_phone = COALESCE(NULLIF(customer_phone, ''), NULLIF($5, '')),
+        is_printed = FALSE,
+        updated_at = NOW()
+    WHERE id = $6
+    RETURNING *`,
+        [
+          newTotal,
+          nextBatch,
+          combinedNote,
+          cleanCustomerName,
+          phoneCheck.normalized,
+          orderRow.id,
+        ]
       );
       orderRow = updatedOrderRes.rows[0];
     } else {
       isNewOrder = true;
+      if (!cleanCustomerName) {
+        throw Object.assign(new Error('Nama pelanggan wajib diisi.'), {
+          statusCode: 400,
+        });
+      }
+      if (!phoneCheck.valid) {
+        throw Object.assign(
+          new Error('Nomor telepon wajib diisi (format +62, 9–13 digit).'),
+          { statusCode: 400 }
+        );
+      }
       const dateStamp = formatWibDateStamp(now);
       const seqRes = await client.query<{ nextval: string }>(
         `SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`
@@ -394,16 +605,17 @@ export async function submitCustomerOrder(params: {
 
       const insertedOrderRes = await client.query<OrderRow>(
         `INSERT INTO orders
-          (id, table_id, table_number, session_token, customer_name, status, note,
-           subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
-         VALUES ($1, $2, $3, $4, $5, 'Diproses', $6, $7, 0, $7, 1, FALSE, $8)
-         RETURNING *`,
+     (id, table_id, table_number, session_token, customer_name, customer_phone, status, note,
+      subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
+    VALUES ($1, $2, $3, $4, $5, $6, 'Diproses', $7, $8, 0, $8, 1, FALSE, $9)
+    RETURNING *`,
         [
           newOrderId,
           tableRow.id,
           tableRow.table_number,
           sessionToken,
-          cleanCustomerName || null,
+          cleanCustomerName,
+          phoneCheck.normalized,
           cleanOrderNote,
           initialTotal,
           `${wibTime} WIB`,
@@ -462,6 +674,7 @@ export async function submitCustomerOrder(params: {
 export async function createCashierOrder(params: {
   tableIdentifier: string;
   customerName?: string;
+  customerPhone?: string;
   note?: string;
   items: Array<{ menuId: string; quantity: number; note?: string }>;
 }): Promise<{
@@ -576,6 +789,18 @@ export async function createCashierOrder(params: {
     const now = new Date();
     const wibTime = formatWibTime(now);
     const cleanCustomerName = (params.customerName ?? '').trim();
+    const phoneCheck = normalizeCustomerPhone(params.customerPhone);
+    if (cleanCustomerName.length > 100) {
+      throw Object.assign(new Error('Nama pelanggan maksimal 100 karakter.'), {
+        statusCode: 400,
+      });
+    }
+    if (phoneCheck.provided && !phoneCheck.valid) {
+      throw Object.assign(
+        new Error('Format nomor telepon harus diawali +62 dengan 9–13 digit.'),
+        { statusCode: 400 }
+      );
+    }
     const cleanOrderNote = (params.note ?? '').trim();
 
     let orderRow: OrderRow;
@@ -584,24 +809,21 @@ export async function createCashierOrder(params: {
     if (activeOrderRes.rowCount && activeOrderRes.rowCount > 0) {
       orderRow = activeOrderRes.rows[0];
       isNewOrder = false;
-      const nextBatch = orderRow.batch_count + 1;
+      const nextBatch = orderRow.is_printed
+        ? orderRow.batch_count + 1
+        : orderRow.batch_count;
 
       for (const item of validatedItems) {
-        await client.query(
-          `INSERT INTO order_items
-            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)`,
-          [
-            orderRow.id,
-            item.menuId,
-            nextBatch,
-            item.name,
-            item.price,
-            item.quantity,
-            item.image,
-            item.note,
-          ]
-        );
+        await upsertUnprintedOrderItem(client, {
+          orderId: orderRow.id,
+          menuId: item.menuId,
+          batchNumber: nextBatch,
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+          image: item.image,
+          note: item.note,
+        });
       }
 
       const sumRes = await client.query<{ total: string }>(
@@ -619,20 +841,39 @@ export async function createCashierOrder(params: {
 
       const updatedOrderRes = await client.query<OrderRow>(
         `UPDATE orders
-         SET subtotal = $1,
-             total_amount = $1,
-             batch_count = $2,
-             note = $3,
-             customer_name = COALESCE(NULLIF($4, ''), customer_name),
-             is_printed = FALSE,
-             updated_at = NOW()
-         WHERE id = $5
-         RETURNING *`,
-        [newTotal, nextBatch, combinedNote, cleanCustomerName, orderRow.id]
+    SET subtotal = $1,
+        total_amount = $1,
+        batch_count = $2,
+        note = $3,
+        customer_name = COALESCE(NULLIF(customer_name, ''), NULLIF($4, '')),
+        customer_phone = COALESCE(NULLIF(customer_phone, ''), NULLIF($5, '')),
+        is_printed = FALSE,
+        updated_at = NOW()
+    WHERE id = $6
+    RETURNING *`,
+        [
+          newTotal,
+          nextBatch,
+          combinedNote,
+          cleanCustomerName,
+          phoneCheck.normalized,
+          orderRow.id,
+        ]
       );
       orderRow = updatedOrderRes.rows[0];
     } else {
       isNewOrder = true;
+      if (!cleanCustomerName) {
+        throw Object.assign(new Error('Nama pelanggan wajib diisi.'), {
+          statusCode: 400,
+        });
+      }
+      if (!phoneCheck.valid) {
+        throw Object.assign(
+          new Error('Nomor telepon wajib diisi (format +62, 9–13 digit).'),
+          { statusCode: 400 }
+        );
+      }
       const dateStamp = formatWibDateStamp(now);
       const seqRes = await client.query<{ nextval: string }>(
         `SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`
@@ -647,16 +888,17 @@ export async function createCashierOrder(params: {
 
       const insertedOrderRes = await client.query<OrderRow>(
         `INSERT INTO orders
-          (id, table_id, table_number, session_token, customer_name, status, note,
-           subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
-         VALUES ($1, $2, $3, $4, $5, 'Diproses', $6, $7, 0, $7, 1, FALSE, $8)
-         RETURNING *`,
+     (id, table_id, table_number, session_token, customer_name, customer_phone, status, note,
+      subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
+    VALUES ($1, $2, $3, $4, $5, $6, 'Diproses', $7, $8, 0, $8, 1, FALSE, $9)
+    RETURNING *`,
         [
           newOrderId,
           tableRow.id,
           tableRow.table_number,
           sessionToken,
-          cleanCustomerName || null,
+          cleanCustomerName,
+          phoneCheck.normalized,
           cleanOrderNote,
           initialTotal,
           `${wibTime} WIB`,
@@ -851,21 +1093,16 @@ export async function modifyOrderItems(params: {
         const qty = Math.max(1, Math.floor(Number(addItem.quantity) || 1));
         hasNewAdditions = true;
 
-        await client.query(
-          `INSERT INTO order_items
-            (order_id, menu_id, batch_number, menu_name_snapshot, unit_price, quantity, image_snapshot, note, is_printed)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE)`,
-          [
-            orderRow.id,
-            m.id,
-            nextBatchCount,
-            m.name,
-            m.price,
-            qty,
-            m.image_url,
-            (addItem.note ?? '').trim(),
-          ]
-        );
+        await upsertUnprintedOrderItem(client, {
+          orderId: orderRow.id,
+          menuId: m.id,
+          batchNumber: nextBatchCount,
+          name: m.name,
+          price: m.price,
+          quantity: qty,
+          image: m.image_url,
+          note: addItem.note,
+        });
       }
     }
 

@@ -23,14 +23,28 @@ interface DraftOrderItem {
 // ============================================================================
 // 1. MODAL INPUT PESANAN BARU PER NOMOR MEJA (OLEH KASIR)
 // ============================================================================
+function normalizeLocalPhoneDigits(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('62')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0')) {
+    digits = digits.replace(/^0+/, '');
+  }
+  return digits.slice(0, 13);
+}
+
 interface CreateCashierOrderModalProps {
   isOpen: boolean;
   tables: TableInfo[];
+  orders?: Order[];
   menu: MenuItem[];
   categories: CategoryItem[];
   onClose: () => void;
   onSubmit: (payload: {
     tableNumber: string;
+    customerName: string;
+    customerPhone: string;
     note?: string;
     items: Array<{ menuId: string; quantity: number; note?: string }>;
   }) => Promise<void>;
@@ -39,6 +53,7 @@ interface CreateCashierOrderModalProps {
 export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = ({
   isOpen,
   tables,
+  orders = [],
   menu,
   categories,
   onClose,
@@ -54,6 +69,8 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
   );
 
   const [selectedTable, setSelectedTable] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhoneDigits, setCustomerPhoneDigits] = useState('');
   const [orderNote, setOrderNote] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -69,6 +86,8 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
         activeTables[0]?.number ||
         '';
       setSelectedTable(firstAvailable);
+      setCustomerName('');
+      setCustomerPhoneDigits('');
       setOrderNote('');
       setSearchQuery('');
       setSelectedCategory('all');
@@ -95,6 +114,19 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
     () => activeTables.find((t) => t.number === selectedTable),
     [activeTables, selectedTable]
   );
+
+  const activeOrderForTable = useMemo(
+    () =>
+      orders.find(
+        (o) => o.status === 'Diproses' && o.tableNumber === selectedTable
+      ),
+    [orders, selectedTable]
+  );
+
+  const lockedCustomerName = activeOrderForTable?.customerName?.trim() ?? '';
+  const lockedCustomerPhone = activeOrderForTable?.customerPhone?.trim() ?? '';
+  const hasLockedName = lockedCustomerName.length > 0;
+  const hasLockedPhone = lockedCustomerPhone.length > 0;
 
   const totalAmount = useMemo(
     () => draftItems.reduce((sum, d) => sum + d.menu.price * d.quantity, 0),
@@ -139,6 +171,25 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
       setErrorMsg('Silakan pilih nomor meja terlebih dahulu.');
       return;
     }
+
+    const effectiveCustomerName = (
+      hasLockedName ? lockedCustomerName : customerName
+    ).trim();
+    const effectivePhoneValid =
+      hasLockedPhone || /^[1-9]\d{8,12}$/.test(customerPhoneDigits);
+
+    if (!effectiveCustomerName) {
+      setErrorMsg('Nama pelanggan wajib diisi.');
+      return;
+    }
+    if (effectiveCustomerName.length > 100) {
+      setErrorMsg('Nama pelanggan maksimal 100 karakter.');
+      return;
+    }
+    if (!effectivePhoneValid) {
+      setErrorMsg('Nomor telepon wajib diisi (9–13 digit setelah +62).');
+      return;
+    }
     if (draftItems.length === 0) {
       setErrorMsg('Pilih minimal 1 menu untuk membuat pesanan.');
       return;
@@ -149,6 +200,10 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
     try {
       await onSubmit({
         tableNumber: selectedTable,
+        customerName: effectiveCustomerName,
+        customerPhone: hasLockedPhone
+          ? lockedCustomerPhone
+          : `+62${customerPhoneDigits}`,
         note: orderNote.trim() || undefined,
         items: draftItems.map((d) => ({
           menuId: d.menu.id,
@@ -213,11 +268,10 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
                 <button
                   type="button"
                   onClick={() => setSelectedCategory('all')}
-                  className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-                    selectedCategory === 'all'
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${selectedCategory === 'all'
                       ? 'bg-[#3E2414] text-white'
                       : 'bg-[#F5EDE2] text-[#5C381E] hover:bg-[#EBDFCE]'
-                  }`}
+                    }`}
                 >
                   Semua ({activeMenu.length})
                 </button>
@@ -226,11 +280,10 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
                     key={cat.id}
                     type="button"
                     onClick={() => setSelectedCategory(cat.name)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-                      selectedCategory === cat.name
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${selectedCategory === cat.name
                         ? 'bg-[#3E2414] text-white'
                         : 'bg-[#F5EDE2] text-[#5C381E] hover:bg-[#EBDFCE]'
-                    }`}
+                      }`}
                   >
                     {cat.name}
                   </button>
@@ -252,11 +305,10 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
                   return (
                     <div
                       key={item.id}
-                      className={`flex items-center justify-between gap-3 rounded-2xl border p-3 bg-white transition ${
-                        qty > 0
+                      className={`flex items-center justify-between gap-3 rounded-2xl border p-3 bg-white transition ${qty > 0
                           ? 'border-[#6B4226] shadow-xs'
                           : 'border-[#EAE0D3] hover:border-[#D4C3AE]'
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="h-12 w-12 shrink-0 rounded-xl overflow-hidden bg-[#F3EBE0] border border-[#E6DACB] flex items-center justify-center">
@@ -344,6 +396,74 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
                 {selectedTableObj?.status === 'Sedang digunakan' && (
                   <p className="mt-1.5 rounded-lg bg-[#FDF5EA] border border-[#F0DFCA] px-2.5 py-1.5 text-[11px] text-[#784A0A]">
                     Meja {selectedTableObj.number} sedang memiliki nota aktif ({selectedTableObj.activeOrderId}). Item baru akan otomatis digabungkan ke nota tersebut.
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#2D1B0E] mb-1.5">
+                    Nama Pelanggan {!hasLockedName && '*'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={hasLockedName ? lockedCustomerName : customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    disabled={hasLockedName}
+                    placeholder="Masukkan nama pelanggan"
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs font-medium text-[#2D1B0E] placeholder:text-[#9A887A] focus:outline-none ${
+                      hasLockedName
+                        ? 'bg-[#F3ECE0] border-[#E7DDCF] text-[#5C4938] cursor-not-allowed'
+                        : 'bg-[#FCF9F4] border-[#DFD2C3] focus:border-[#6B4226]'
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#2D1B0E] mb-1.5">
+                    Nomor Telepon {!hasLockedPhone && '*'}
+                  </label>
+                  <div
+                    className={`flex items-center rounded-xl border overflow-hidden ${
+                      hasLockedPhone
+                        ? 'bg-[#F3ECE0] border-[#E7DDCF]'
+                        : 'bg-[#FCF9F4] border-[#DFD2C3] focus-within:border-[#6B4226]'
+                    }`}
+                  >
+                    <span className="px-3 py-2.5 text-xs font-bold text-[#2D1B0E] bg-[#F3ECE0] border-r border-[#DFD2C3] select-none shrink-0">
+                      +62
+                    </span>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      value={
+                        hasLockedPhone
+                          ? normalizeLocalPhoneDigits(lockedCustomerPhone)
+                          : customerPhoneDigits
+                      }
+                      onChange={(e) =>
+                        setCustomerPhoneDigits(normalizeLocalPhoneDigits(e.target.value))
+                      }
+                      disabled={hasLockedPhone}
+                      placeholder="81234567890"
+                      className={`w-full px-3.5 py-2.5 text-xs font-medium text-[#2D1B0E] placeholder:text-[#9A887A] bg-transparent focus:outline-none tabular-nums ${
+                        hasLockedPhone ? 'text-[#5C4938] cursor-not-allowed' : ''
+                      }`}
+                    />
+                  </div>
+                  {!hasLockedPhone &&
+                    customerPhoneDigits.length > 0 &&
+                    !/^[1-9]\d{8,12}$/.test(customerPhoneDigits) && (
+                      <p className="mt-1 text-[11px] text-[#B44C32]">
+                        Masukkan 9–13 digit nomor setelah +62 (contoh: 81234567890).
+                      </p>
+                    )}
+                </div>
+
+                {(hasLockedName || hasLockedPhone) && (
+                  <p className="text-[11px] text-[#7D6652]">
+                    Otomatis menggunakan data pesanan pertama pada meja aktif ini.
                   </p>
                 )}
               </div>
@@ -589,11 +709,10 @@ export const AddOrderItemsModal: React.FC<AddOrderItemsModalProps> = ({
             <button
               type="button"
               onClick={() => setSelectedCategory('all')}
-              className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-                selectedCategory === 'all'
+              className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${selectedCategory === 'all'
                   ? 'bg-[#3E2414] text-white'
                   : 'bg-[#F5EDE2] text-[#5C381E]'
-              }`}
+                }`}
             >
               Semua
             </button>
@@ -602,11 +721,10 @@ export const AddOrderItemsModal: React.FC<AddOrderItemsModalProps> = ({
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedCategory(cat.name)}
-                className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-                  selectedCategory === cat.name
+                className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap cursor-pointer ${selectedCategory === cat.name
                     ? 'bg-[#3E2414] text-white'
                     : 'bg-[#F5EDE2] text-[#5C381E]'
-                }`}
+                  }`}
               >
                 {cat.name}
               </button>

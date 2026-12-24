@@ -63,7 +63,7 @@ publicRouter.get('/public/menu', async (_req, res, next) => {
  */
 publicRouter.post('/public/orders', async (req, res, next) => {
     try {
-        const { tableNumber, tableCode, qrToken, sessionToken, targetOrderId, customerName, note, items, } = req.body;
+        const { tableNumber, tableCode, qrToken, sessionToken, targetOrderId, customerName, customerPhone, note, items, } = req.body;
         const identifier = (tableCode || tableNumber || '').trim();
         const token = (qrToken || '').trim();
         const result = await submitCustomerOrder({
@@ -72,6 +72,7 @@ publicRouter.post('/public/orders', async (req, res, next) => {
             sessionToken,
             targetOrderId,
             customerName,
+            customerPhone,
             note,
             items: items ?? [],
         });

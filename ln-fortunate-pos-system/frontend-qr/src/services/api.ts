@@ -67,6 +67,7 @@ export interface BackendOrderDTO {
   tableNumber: string;
   tableCode?: string;
   customerName?: string;
+  customerPhone?: string;
   status: 'Diproses' | 'Selesai';
   createdAtLabel: string;
   createdAtIso: string;
@@ -139,6 +140,8 @@ export function mapBackendOrderToReceipt(
   return {
     orderNumber: order.id,
     tableNumber: order.tableNumber,
+    customerName: order.customerName,
+    customerPhone: order.customerPhone,
     createdAt: formatReceiptDateTime(order.createdAtIso, order.createdAtLabel),
     items: mappedItems,
     total: order.totalAmount,
@@ -235,6 +238,8 @@ export async function submitQrOrder(payload: {
   qrToken: string;
   sessionToken?: string | null;
   targetOrderId?: string;
+  customerName: string;
+  customerPhone: string;
   items: CartItem[];
 }): Promise<{
   order: BackendOrderDTO;
@@ -249,6 +254,8 @@ export async function submitQrOrder(payload: {
       qrToken: payload.qrToken,
       sessionToken: payload.sessionToken || undefined,
       targetOrderId: payload.targetOrderId,
+      customerName: payload.customerName,
+      customerPhone: payload.customerPhone,
       items: payload.items.map((ci) => ({
         menuId: ci.item.id,
         quantity: ci.quantity,

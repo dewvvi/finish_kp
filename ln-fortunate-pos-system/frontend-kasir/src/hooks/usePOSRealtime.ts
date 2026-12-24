@@ -297,6 +297,7 @@ export function usePOSRealtime({
     async (payload: {
       tableNumber: string;
       customerName?: string;
+      customerPhone?: string;
       note?: string;
       items: Array<{ menuId: string; quantity: number; note?: string }>;
     }): Promise<{ order: Order; table: TableInfo; isNewOrder: boolean } | undefined> => {
@@ -393,14 +394,18 @@ export function usePOSRealtime({
     [authToken, refreshState]
   );
 
-  const addTable = useCallback(
-    async (number: string, capacity: number): Promise<TableInfo | undefined> => {
+const addTable = useCallback(
+    async (
+      number: string,
+      capacity: number,
+      floor: 1 | 2
+    ): Promise<TableInfo | undefined> => {
       if (!authToken) return undefined;
       const created = await apiFetch<TableInfo>(
         '/api/tables',
         {
           method: 'POST',
-          body: JSON.stringify({ number, capacity }),
+          body: JSON.stringify({ number, capacity, floor }),
         },
         authToken
       );
@@ -413,7 +418,7 @@ export function usePOSRealtime({
   const updateTable = useCallback(
     async (
       currentNumber: string,
-      payload: { number: string; capacity: number }
+      payload: { number: string; capacity: number; floor: 1 | 2 }
     ) => {
       if (!authToken) return;
       await apiFetch(
@@ -511,6 +516,19 @@ export function usePOSRealtime({
     [authToken, refreshState]
   );
 
+  const deleteMenu = useCallback(
+    async (id: string) => {
+      if (!authToken) return;
+      await apiFetch(
+        `/api/menu/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        authToken
+      );
+      await refreshState();
+    },
+    [authToken, refreshState]
+  );
+
   const createCategory = useCallback(
     async (name: string) => {
       if (!authToken) return;
@@ -571,6 +589,7 @@ export function usePOSRealtime({
     createMenu,
     updateMenu,
     toggleMenu,
+    deleteMenu,
     createCategory,
     updateCategory,
     deleteCategory,

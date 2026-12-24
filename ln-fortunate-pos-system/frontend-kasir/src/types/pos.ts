@@ -38,6 +38,7 @@ export interface Order {
   tableNumber: string; // e.g. "05"
   tableCode?: string; // e.g. "M05"
   customerName?: string;
+  customerPhone?: string;
   status: OrderStatus;
   createdAtLabel: string;
   createdAtIso: string;
@@ -57,6 +58,7 @@ export interface TableInfo {
   id?: string;
   number: string; // "01"
   code?: string; // "M01"
+  floor?: 1 | 2;
   capacity: number;
   status: TableStatus;
   activeOrderId?: string;

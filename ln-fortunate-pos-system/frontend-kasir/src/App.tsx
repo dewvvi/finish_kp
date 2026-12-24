@@ -147,6 +147,7 @@ export function App() {
     createMenu,
     updateMenu,
     toggleMenu,
+    deleteMenu,
     createCategory,
     updateCategory,
     deleteCategory,
@@ -380,6 +381,9 @@ export function App() {
               onToggleAvailability={async (id) => {
                 await toggleMenu(id);
               }}
+              onDeleteMenu={async (id) => {
+                await deleteMenu(id);
+              }}
             />
           ) : activeTab === 'reports' ? (
             <SalesReportPage token={authToken} />
@@ -459,6 +463,7 @@ export function App() {
       {/* Modals */}
       <CreateCashierOrderModal
         isOpen={createOrderModalOpen}
+        orders={orders}
         tables={tables}
         menu={menu}
         categories={categories}
@@ -487,8 +492,8 @@ export function App() {
         isOpen={addTableModalOpen}
         suggestedNumber={nextSuggestedTableNumber}
         onClose={() => setAddTableModalOpen(false)}
-        onAdd={async (num, cap) => {
-          const created = await addTable(num, cap);
+        onAdd={async (num, cap, floor) => {
+          const created = await addTable(num, cap, floor);
           if (created?.number) {
             setQrModalTableNumber(created.number);
           }

@@ -22,6 +22,8 @@ export interface CartItem {
 export interface OrderReceipt {
   orderNumber: string;
   tableNumber: string;
+  customerName?: string;
+  customerPhone?: string;
   createdAt: string;
   items: CartItem[];
   total: number;

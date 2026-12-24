@@ -282,76 +282,81 @@ export default function App() {
     setCurrentScreen('detail');
   };
 
-  const handleConfirmOrder = useCallback(async () => {
-    if (isSubmitting) return;
-    if (cart.length === 0) {
-      if (receipt) {
-        setReceiptViewMode('final');
-        setCurrentScreen('receipt');
+  const handleConfirmOrder = useCallback(
+    async (customerData: { customerName: string; customerPhone: string }) => {
+      if (isSubmitting) return;
+      if (cart.length === 0) {
+        if (receipt) {
+          setReceiptViewMode('final');
+          setCurrentScreen('receipt');
+        }
+        return;
       }
-      return;
-    }
 
-    if (receipt?.status === 'Selesai') {
-      alert('Nota ini sudah lunas dan tidak dapat menerima tambahan pesanan.');
-      return;
-    }
+      if (receipt?.status === 'Selesai') {
+        alert('Nota ini sudah lunas dan tidak dapat menerima tambahan pesanan.');
+        return;
+      }
 
-    setIsSubmitting(true);
-    try {
-      const batchItems = cart.map((ci) => ({ ...ci }));
-      const batchSubtotal = batchItems.reduce(
-        (sum, item) => sum + item.item.price * item.quantity,
-        0
-      );
-      const previousTotal = receipt?.total ?? 0;
+      setIsSubmitting(true);
+      try {
+        const batchItems = cart.map((ci) => ({ ...ci }));
+        const batchSubtotal = batchItems.reduce(
+          (sum, item) => sum + item.item.price * item.quantity,
+          0
+        );
+        const previousTotal = receipt?.total ?? 0;
 
-      const response = await submitQrOrder({
-        tableNumber,
-        qrToken: qrParams.token,
-        sessionToken,
-        targetOrderId: receipt?.orderNumber,
-        items: batchItems,
-      });
-
-      setSessionToken(response.sessionToken);
-      const combinedReceipt = mapBackendOrderToReceipt(
-        response.order,
-        menuMap
-      );
-
-      if (!response.isNewOrder) {
-        setLatestBatchReceipt({
-          orderNumber: combinedReceipt.orderNumber,
-          tableNumber: combinedReceipt.tableNumber,
-          createdAt: combinedReceipt.createdAt,
+        const response = await submitQrOrder({
+          tableNumber,
+          qrToken: qrParams.token,
+          sessionToken,
+          targetOrderId: receipt?.orderNumber,
+          customerName: customerData.customerName,
+          customerPhone: customerData.customerPhone,
           items: batchItems,
-          subtotal: batchSubtotal,
-          previousTotal,
-          total: combinedReceipt.total,
-          status: 'Menunggu Pembayaran',
-          isAdditionalOrder: true,
         });
-        setReceipt(combinedReceipt);
-        setReceiptViewMode('latest');
-      } else {
-        setLatestBatchReceipt(null);
-        setReceipt(combinedReceipt);
-        setReceiptViewMode('final');
-      }
 
-      setCart([]);
-      setCurrentScreen('receipt');
-    } catch (err) {
-      alert(
-        err instanceof Error
-          ? err.message
-          : 'Gagal mengirim pesanan. Silakan coba lagi.'
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
-  }, [isSubmitting, cart, receipt, tableNumber, qrParams.token, sessionToken, menuMap]);
+        setSessionToken(response.sessionToken);
+        const combinedReceipt = mapBackendOrderToReceipt(
+          response.order,
+          menuMap
+        );
+
+        if (!response.isNewOrder) {
+          setLatestBatchReceipt({
+            orderNumber: combinedReceipt.orderNumber,
+            tableNumber: combinedReceipt.tableNumber,
+            customerName: combinedReceipt.customerName,
+            customerPhone: combinedReceipt.customerPhone,
+            createdAt: combinedReceipt.createdAt,
+            items: batchItems,
+            subtotal: batchSubtotal,
+            previousTotal,
+            total: combinedReceipt.total,
+            status: 'Menunggu Pembayaran',
+            isAdditionalOrder: true,
+          });
+          setReceipt(combinedReceipt);
+          setReceiptViewMode('latest');
+        } else {
+          setLatestBatchReceipt(null);
+          setReceipt(combinedReceipt);
+          setReceiptViewMode('final');
+        }
+
+        setCart([]);
+        setCurrentScreen('receipt');
+      } catch (err) {
+        alert(
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengirim pesanan. Silakan coba lagi.'
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+    }, [isSubmitting, cart, receipt, tableNumber, qrParams.token, sessionToken, menuMap]);
 
   const handleViewFinalReceipt = () => {
     setReceiptViewMode('final');

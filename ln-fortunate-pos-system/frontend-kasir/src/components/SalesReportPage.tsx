@@ -5,6 +5,7 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  Download,
   Printer,
   ReceiptText,
   UtensilsCrossed,
@@ -130,6 +131,21 @@ function formatCurrentWibTimestamp(): string {
     hour12: false,
   }).format(now);
   return `${datePart}, pukul ${timePart} WIB`;
+}
+
+function escapeCsvCell(value: string | number): string {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '0';
+  }
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function toCsvLine(cells: Array<string | number>): string {
+  return cells.map(escapeCsvCell).join(',');
 }
 
 export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
@@ -271,6 +287,132 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
       ? formatReadableDate(startDate)
       : `${formatReadableDate(startDate)} – ${formatReadableDate(endDate)}`;
 
+  const handleDownloadCsv = () => {
+    if (!report) return;
+
+    const periodStart = report.period.startDate;
+    const periodEnd = report.period.endDate;
+    const exportPeriodLabel =
+      periodStart === periodEnd
+        ? formatReadableDate(periodStart)
+        : `${formatReadableDate(periodStart)} - ${formatReadableDate(periodEnd)}`;
+
+    const lines: string[] = [
+      toCsvLine(['Laporan Penjualan - Fortunate Coffee (Loving Nature)']),
+      toCsvLine(['Periode', exportPeriodLabel]),
+      toCsvLine(['Tanggal Awal', periodStart]),
+      toCsvLine(['Tanggal Akhir', periodEnd]),
+      toCsvLine(['Diunduh Pada', formatCurrentWibTimestamp()]),
+      toCsvLine(['Catatan', 'Hanya menghitung transaksi berstatus Selesai (Lunas)']),
+      '',
+      toCsvLine(['1. Rekap Pesanan & Pendapatan Per Meja']),
+    ];
+
+    if (report.totals.totalOrders === 0) {
+      lines.push(toCsvLine(['Belum ada transaksi selesai/lunas pada periode ini.']));
+    } else {
+      lines.push(
+        toCsvLine(['Kode Meja', 'Meja', 'Jumlah Pesanan', 'Total Pendapatan (Rp)'])
+      );
+      for (const row of displayedTables) {
+        lines.push(
+          toCsvLine([
+            row.tableCode,
+            `Meja ${row.tableNumber}`,
+            row.orderCount,
+            row.revenue,
+          ])
+        );
+      }
+      lines.push(
+        toCsvLine([
+          'TOTAL',
+          'Total Keseluruhan',
+          report.totals.totalOrders,
+          report.totals.totalRevenue,
+        ])
+      );
+    }
+
+    lines.push('');
+    lines.push(toCsvLine(['2. Rincian Menu Terjual Per Meja']));
+    const tablesWithOrders = report.byTable.filter(
+      (row) => row.orderCount > 0 && row.menuBreakdown.length > 0
+    );
+    if (tablesWithOrders.length === 0) {
+      lines.push(toCsvLine(['Belum ada rincian menu terjual pada periode ini.']));
+    } else {
+      lines.push(
+        toCsvLine(['Kode Meja', 'Meja', 'Nama Menu', 'Jumlah (Porsi)', 'Pendapatan (Rp)'])
+      );
+      for (const row of tablesWithOrders) {
+        for (const item of row.menuBreakdown) {
+          lines.push(
+            toCsvLine([
+              row.tableCode,
+              `Meja ${row.tableNumber}`,
+              item.menuName,
+              item.quantity,
+              item.revenue,
+            ])
+          );
+        }
+      }
+    }
+
+    lines.push('');
+    lines.push(toCsvLine(['3. Ringkasan Menu Terjual (Urut Terbanyak Dipesan)']));
+    if (soldMenus.length === 0) {
+      lines.push(toCsvLine(['Belum ada menu terjual pada periode ini.']));
+    } else {
+      lines.push(
+        toCsvLine([
+          'Peringkat',
+          'Nama Menu',
+          'Kategori',
+          'Jumlah Dipesan (Porsi)',
+          'Total Pendapatan (Rp)',
+        ])
+      );
+      for (const menu of soldMenus) {
+        lines.push(
+          toCsvLine([
+            menu.rank,
+            menu.name,
+            menu.category,
+            menu.totalQty,
+            menu.totalRevenue,
+          ])
+        );
+      }
+      lines.push(
+        toCsvLine([
+          'TOTAL',
+          'Total Keseluruhan',
+          '',
+          report.totals.totalItemsSold,
+          report.totals.totalRevenue,
+        ])
+      );
+    }
+
+    const csvContent = `\uFEFF${lines.join('\r\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const filename =
+      periodStart === periodEnd
+        ? `laporan-penjualan-${periodStart}.csv`
+        : `laporan-penjualan-${periodStart}_sd_${periodEnd}.csv`;
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   return (
     <section className="space-y-6">
       {/* Header Row (Layar Aplikasi) */}
@@ -284,15 +426,27 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          disabled={loading || !report}
-          className="inline-flex items-center justify-center gap-2 rounded-full border border-[#DFD2C3] bg-white px-5 py-2.5 text-xs font-bold text-[#3D2514] shadow-2xs transition hover:bg-[#F7EBDD] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Printer className="w-4 h-4 text-[#6B4226]" />
-          <span>Cetak Laporan</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleDownloadCsv}
+            disabled={loading || !report}
+            className="inline-flex items-center justify-center gap-2 rounded-full bg-[#6B4226] px-5 py-2.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#56331B] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Download className="w-4 h-4" />
+            <span>Unduh CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={loading || !report}
+            className="inline-flex items-center justify-center gap-2 rounded-full border border-[#DFD2C3] bg-white px-5 py-2.5 text-xs font-bold text-[#3D2514] shadow-2xs transition hover:bg-[#F7EBDD] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Printer className="w-4 h-4 text-[#6B4226]" />
+            <span>Cetak Laporan</span>
+          </button>
+        </div>
       </div>
 
       {/* Period Filter Card */}
@@ -340,11 +494,10 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                 aria-label="Pilih Bulan"
                 value={selectedQuickMonth}
                 onChange={(e) => handleQuickMonthChange(e.target.value)}
-                className={`appearance-none rounded-full pl-4 pr-9 py-2 text-xs font-bold transition cursor-pointer outline-hidden ${
-                  selectedQuickMonth !== ''
+                className={`appearance-none rounded-full pl-4 pr-9 py-2 text-xs font-bold transition cursor-pointer outline-hidden ${selectedQuickMonth !== ''
                     ? 'bg-[#6B4226] text-white shadow-xs'
                     : 'border border-[#DFD2C3] bg-[#FAF4EC] text-[#3D2514] hover:bg-[#F0E4D4]'
-                }`}
+                  }`}
               >
                 <option value="" className="bg-white text-[#3D2514]">
                   {selectedQuickMonth !== ''
@@ -367,9 +520,8 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                 })}
               </select>
               <ChevronDown
-                className={`pointer-events-none absolute right-3.5 w-3.5 h-3.5 ${
-                  selectedQuickMonth !== '' ? 'text-white' : 'text-[#5C381E]'
-                }`}
+                className={`pointer-events-none absolute right-3.5 w-3.5 h-3.5 ${selectedQuickMonth !== '' ? 'text-white' : 'text-[#5C381E]'
+                  }`}
               />
             </div>
 
@@ -381,11 +533,10 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                   ? 'Klik lagi untuk kembali ke hari ini'
                   : `Tampilkan laporan tahun ${wib.currentYear}`
               }
-              className={`rounded-full px-4 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                isYearSelected
+              className={`rounded-full px-4 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap ${isYearSelected
                   ? 'bg-[#6B4226] text-white shadow-xs'
                   : 'border border-[#DFD2C3] bg-[#FAF4EC] text-[#3D2514] hover:bg-[#F0E4D4]'
-              }`}
+                }`}
             >
               Tahun Ini
             </button>
@@ -464,14 +615,12 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                         className="inline-flex items-center gap-2 text-xs font-semibold text-[#4A3220] hover:text-[#2D1B0E] cursor-pointer select-none"
                       >
                         <span
-                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                            showEmptyTables ? 'bg-[#6B4226]' : 'bg-[#DFD2C3]'
-                          }`}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${showEmptyTables ? 'bg-[#6B4226]' : 'bg-[#DFD2C3]'
+                            }`}
                         >
                           <span
-                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-2xs transition-transform ${
-                              showEmptyTables ? 'translate-x-4.5' : 'translate-x-1'
-                            }`}
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-2xs transition-transform ${showEmptyTables ? 'translate-x-4.5' : 'translate-x-1'
+                              }`}
                           />
                         </span>
                         <span>Tampilkan meja tanpa transaksi</span>
@@ -523,23 +672,20 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                               onClick={() =>
                                 hasOrders && toggleExpandTable(row.tableNumber)
                               }
-                              className={`transition break-inside-avoid ${
-                                hasOrders
+                              className={`transition break-inside-avoid ${hasOrders
                                   ? 'hover:bg-[#FAF4EC] cursor-pointer'
                                   : 'bg-[#FCF9F5]/60 text-[#9C8B7A]'
-                              }`}
+                                }`}
                             >
                               <td
-                                className={`py-3.5 px-6 font-code text-xs font-bold print:px-4 print:py-2 ${
-                                  hasOrders ? 'text-[#6B4226]' : 'text-[#A69686]'
-                                }`}
+                                className={`py-3.5 px-6 font-code text-xs font-bold print:px-4 print:py-2 ${hasOrders ? 'text-[#6B4226]' : 'text-[#A69686]'
+                                  }`}
                               >
                                 {row.tableCode}
                               </td>
                               <td
-                                className={`py-3.5 px-4 font-bold print:py-2 ${
-                                  hasOrders ? 'text-[#2D1B0E]' : 'text-[#8C7A68]'
-                                }`}
+                                className={`py-3.5 px-4 font-bold print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#8C7A68]'
+                                  }`}
                               >
                                 <div className="inline-flex items-center gap-1.5">
                                   {hasOrders ? (
@@ -555,16 +701,14 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                                 </div>
                               </td>
                               <td
-                                className={`py-3.5 px-4 text-right tabular-nums font-semibold print:py-2 ${
-                                  hasOrders ? 'text-[#2D1B0E]' : 'text-[#9C8B7A]'
-                                }`}
+                                className={`py-3.5 px-4 text-right tabular-nums font-semibold print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#9C8B7A]'
+                                  }`}
                               >
                                 {row.orderCount} pesanan
                               </td>
                               <td
-                                className={`py-3.5 px-6 text-right tabular-nums font-extrabold print:px-4 print:py-2 ${
-                                  hasOrders ? 'text-[#2D1B0E]' : 'text-[#9C8B7A]'
-                                }`}
+                                className={`py-3.5 px-6 text-right tabular-nums font-extrabold print:px-4 print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#9C8B7A]'
+                                  }`}
                               >
                                 {formatRupiah(row.revenue)}
                               </td>

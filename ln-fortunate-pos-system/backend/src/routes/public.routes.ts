@@ -85,6 +85,7 @@ publicRouter.post('/public/orders', async (req, res, next) => {
       sessionToken,
       targetOrderId,
       customerName,
+      customerPhone,
       note,
       items,
     } = req.body as {
@@ -94,6 +95,7 @@ publicRouter.post('/public/orders', async (req, res, next) => {
       sessionToken?: string;
       targetOrderId?: string;
       customerName?: string;
+      customerPhone?: string;
       note?: string;
       items?: Array<{ menuId: string; quantity: number; note?: string }>;
     };
@@ -107,6 +109,7 @@ publicRouter.post('/public/orders', async (req, res, next) => {
       sessionToken,
       targetOrderId,
       customerName,
+      customerPhone,
       note,
       items: items ?? [],
     });

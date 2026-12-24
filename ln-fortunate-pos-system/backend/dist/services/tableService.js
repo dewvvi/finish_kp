@@ -1,12 +1,29 @@
 import QRCode from 'qrcode';
 import { pool, withTransaction } from '../db/pool.js';
 import { buildTableQrUrl, generateSecureToken, normalizeTableNumber, timingSafeEqualString, toTableCode, } from '../utils/crypto.js';
+function normalizeTableFloor(value) {
+    return Number(value) === 2 ? 2 : 1;
+}
+function getDefaultFloorByNumber(tableNumber) {
+    const num = parseInt(tableNumber.replace(/\D/g, ''), 10);
+    if (num >= 6 && num <= 14)
+        return 2;
+    return 1;
+}
+function parseFloorInput(raw) {
+    const num = Number(raw);
+    if (num !== 1 && num !== 2) {
+        throw Object.assign(new Error('Lantai meja harus dipilih (Lantai 1 atau Lantai 2).'), { statusCode: 400 });
+    }
+    return num;
+}
 export function mapTableRowToDto(row) {
     const normalizedStatus = row.status === 'Menunggu Dibersihkan' ? 'Tersedia' : row.status;
     return {
         id: row.id,
         number: row.table_number,
         code: row.table_code,
+        floor: normalizeTableFloor(row.floor),
         capacity: row.capacity,
         status: normalizedStatus,
         activeOrderId: row.active_order_id ?? undefined,
@@ -91,9 +108,12 @@ export async function createTable(input) {
         const tableCode = toTableCode(nextNum);
         const qrToken = generateSecureToken(24);
         const capacity = Math.max(1, Math.min(50, Number(input.capacity) || 4));
-        const { rows } = await client.query(`INSERT INTO tables (table_code, table_number, capacity, qr_token, status, is_active)
-       VALUES ($1, $2, $3, $4, 'Tersedia', TRUE)
-       RETURNING *`, [tableCode, nextNum, capacity, qrToken]);
+        const floor = input.floor !== undefined
+            ? parseFloorInput(input.floor)
+            : getDefaultFloorByNumber(nextNum);
+        const { rows } = await client.query(`INSERT INTO tables (table_code, table_number, floor, capacity, qr_token, status, is_active)
+       VALUES ($1, $2, $3, $4, $5, 'Tersedia', TRUE)
+       RETURNING *`, [tableCode, nextNum, floor, capacity, qrToken]);
         const dto = mapTableRowToDto(rows[0]);
         const qrDataUrl = await QRCode.toDataURL(dto.qrUrl, {
             width: 320,
@@ -132,14 +152,18 @@ export async function updateTable(currentIdentifier, updates) {
             ? Math.max(1, Math.min(50, Number(updates.capacity) || row.capacity))
             : row.capacity;
         const nextIsActive = updates.isActive !== undefined ? Boolean(updates.isActive) : row.is_active;
+        const nextFloor = updates.floor !== undefined
+            ? parseFloorInput(updates.floor)
+            : normalizeTableFloor(row.floor);
         const { rows } = await client.query(`UPDATE tables
        SET table_number = $1,
            table_code = $2,
-           capacity = $3,
-           is_active = $4,
+           floor = $3,
+           capacity = $4,
+           is_active = $5,
            updated_at = NOW()
-       WHERE id = $5
-       RETURNING *`, [nextNumber, nextCode, nextCapacity, nextIsActive, row.id]);
+       WHERE id = $6
+       RETURNING *`, [nextNumber, nextCode, nextFloor, nextCapacity, nextIsActive, row.id]);
         if (nextNumber !== row.table_number) {
             await client.query(`UPDATE orders SET table_number = $1 WHERE table_id = $2 AND status = 'Diproses'`, [nextNumber, row.id]);
         }

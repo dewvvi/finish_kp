@@ -176,22 +176,20 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
         <button
           type="button"
           onClick={() => setFilter('Diproses')}
-          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap tabular-nums ${
-            filter === 'Diproses'
+          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap tabular-nums ${filter === 'Diproses'
               ? 'bg-[#3E2414] text-white shadow-xs'
               : 'bg-white text-[#5C381E] border border-[#E6DACB] hover:bg-[#F7EBDD]'
-          }`}
+            }`}
         >
           Diproses ({counts.Diproses})
         </button>
         <button
           type="button"
           onClick={() => setFilter('Selesai')}
-          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap tabular-nums ${
-            filter === 'Selesai'
+          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer whitespace-nowrap tabular-nums ${filter === 'Selesai'
               ? 'bg-[#3E2414] text-white shadow-xs'
               : 'bg-white text-[#5C381E] border border-[#E6DACB] hover:bg-[#F7EBDD]'
-          }`}
+            }`}
         >
           Selesai ({counts.Selesai})
         </button>
@@ -228,13 +226,11 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
               <article
                 key={order.id}
                 onClick={showCheckbox ? () => toggleSelect(order.id) : undefined}
-                className={`rounded-2xl border bg-white px-6 py-5 shadow-[0_3px_12px_rgba(45,27,14,0.04)] transition hover:shadow-[0_6px_20px_rgba(45,27,14,0.07)] ${
-                  showCheckbox ? 'cursor-pointer' : ''
-                } ${
-                  isSelected
+                className={`rounded-2xl border bg-white px-6 py-5 shadow-[0_3px_12px_rgba(45,27,14,0.04)] transition hover:shadow-[0_6px_20px_rgba(45,27,14,0.07)] ${showCheckbox ? 'cursor-pointer' : ''
+                  } ${isSelected
                     ? 'border-2 border-[#16793E] bg-[#F8FDF9]'
                     : 'border-[#EAE0D3] hover:border-[#D4C3AE]'
-                }`}
+                  }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3.5 min-w-0">
@@ -248,22 +244,20 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                           e.stopPropagation();
                           toggleSelect(order.id);
                         }}
-                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition cursor-pointer ${
-                          isSelected
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition cursor-pointer ${isSelected
                             ? 'border-[#16793E] bg-[#16793E] text-white'
                             : 'border-[#CBB8A2] bg-white hover:border-[#16793E]'
-                        }`}
+                          }`}
                       >
                         {isSelected && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
                       </button>
                     )}
 
                     <div
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-base font-bold tabular-nums ${
-                        isDone
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-base font-bold tabular-nums ${isDone
                           ? 'bg-[#16793E] text-white'
                           : 'bg-[#E5A93B] text-[#2D1B0E]'
-                      }`}
+                        }`}
                     >
                       {order.tableNumber}
                     </div>
@@ -271,7 +265,6 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                     <div className="min-w-0">
                       <h2 className="text-[17px] font-extrabold text-[#2D1B0E] leading-tight truncate">
                         Meja {order.tableNumber}
-                        {order.customerName ? ` • ${order.customerName}` : ''}
                       </h2>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span className="text-[13px] font-extrabold text-[#2D1B0E] font-code">
@@ -283,6 +276,23 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                           </span>
                         )}
                       </div>
+                      {(order.customerName || order.customerPhone) && (
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#5C4938]">
+                          {order.customerName && (
+                            <span className="font-semibold text-[#3D2717] truncate max-w-[180px]">
+                              {order.customerName}
+                            </span>
+                          )}
+                          {order.customerName && order.customerPhone && (
+                            <span className="text-[#B8A490]">•</span>
+                          )}
+                          {order.customerPhone && (
+                            <span className="tabular-nums whitespace-nowrap">
+                              {order.customerPhone}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -293,11 +303,10 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                     </div>
 
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${
-                        isPrinted
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${isPrinted
                           ? 'border-[#B6E2C5] bg-[#F0FBF4] text-[#16793E]'
                           : 'border-[#EDD39B] bg-[#FDF6EB] text-[#784A0A]'
-                      }`}
+                        }`}
                     >
                       {isPrinted ? (
                         <CheckCircle2 className="w-3 h-3" />
