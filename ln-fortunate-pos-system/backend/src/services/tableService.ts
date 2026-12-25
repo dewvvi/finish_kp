@@ -8,6 +8,7 @@ import {
   timingSafeEqualString,
   toTableCode,
 } from '../utils/crypto.js';
+import { clearTableSession } from './tableSessionService.js';
 
 function normalizeTableFloor(value: unknown): 1 | 2 {
   return Number(value) === 2 ? 2 : 1;
@@ -373,6 +374,7 @@ export async function confirmTableCleaned(identifier: string): Promise<TableInfo
       );
     }
 
+    await clearTableSession(client, current.id);
     const { rows } = await client.query<TableRow>(
       `UPDATE tables
        SET status = 'Tersedia',

@@ -518,14 +518,15 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => onOpenOrderTicket(order)}
-                className="w-full flex items-center justify-center gap-2 rounded-full border border-[#DFD2C3] bg-white py-3 text-xs font-bold text-[#3D2514] transition hover:bg-[#F7EBDD] cursor-pointer"
-              >
-                <Printer className="w-4 h-4 text-[#6B4226]" />
-                <span>Cetak Pesanan</span>
-              </button>
+              {!isDone && (
+                <button
+                  // biarkan baris pembuka <button ...> (type, onClick, dll.) asli tetap sama
+                  className="w-full flex items-center justify-center gap-2 rounded-full border border-[#DFD2C3] bg-white py-3 text-xs font-bold text-[#3D2514] transition hover:bg-[#F7EBDD] cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 text-[#6B4226]" />
+                  <span>Cetak Pesanan</span>
+                </button>
+              )}
 
               <button
                 type="button"

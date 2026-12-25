@@ -1,6 +1,7 @@
 import { pool, withTransaction } from '../db/pool.js';
 import { formatOrderNumber, formatWibDateStamp, formatWibTime, formatWibYear, generateSecureToken, normalizeTableNumber, timingSafeEqualString, toTableCode, } from '../utils/crypto.js';
 import { mapTableRowToDto } from './tableService.js';
+import { clearExpiredUnorderedSessions, clearTableSession, ensureTableSessionsSchema, linkTableSessionToOrder, TableSessionConflictError, } from './tableSessionService.js';
 function normalizeCustomerPhone(raw) {
     const trimmed = (raw ?? '').trim();
     if (!trimmed)
@@ -222,6 +223,7 @@ export async function submitCustomerOrder(params) {
         });
     }
     await ensureOrderItemsPrintColumn();
+    await ensureTableSessionsSchema();
     return withTransaction(async (client) => {
         const normalizedNum = normalizeTableNumber(params.tableIdentifier);
         const code = toTableCode(normalizedNum);
@@ -292,12 +294,14 @@ export async function submitCustomerOrder(params) {
         const cleanOrderNote = (params.note ?? '').trim();
         let orderRow;
         let isNewOrder;
+        await clearExpiredUnorderedSessions(client, tableRow.id);
         if (activeOrderRes.rowCount && activeOrderRes.rowCount > 0) {
             orderRow = activeOrderRes.rows[0];
             isNewOrder = false;
-            if (params.sessionToken &&
-                !timingSafeEqualString(orderRow.session_token, params.sessionToken)) {
-                console.warn(`[OrderService] Session token mismatch on table ${tableRow.table_number}, verified via physical table QR token.`);
+            if (!params.sessionToken ||
+                !timingSafeEqualString(orderRow.session_token, params.sessionToken.trim())) {
+                const holderName = (orderRow.customer_name ?? '').trim() || `Meja ${tableRow.table_number}`;
+                throw new TableSessionConflictError('JOIN_REQUIRED', `Meja ${tableRow.table_number} sudah memiliki pesanan atas nama ${holderName}. Silakan bergabung terlebih dahulu.`, { holderName, hasActiveOrder: true, expiresAt: null });
             }
             const nextBatch = orderRow.is_printed
                 ? orderRow.batch_count + 1
@@ -345,13 +349,43 @@ export async function submitCustomerOrder(params) {
         }
         else {
             isNewOrder = true;
-            if (!cleanCustomerName) {
-                throw Object.assign(new Error('Nama pelanggan wajib diisi.'), {
-                    statusCode: 400,
-                });
+            const tableSessionRes = await client.query(`SELECT * FROM table_sessions WHERE table_id = $1 FOR UPDATE`, [tableRow.id]);
+            const tableSessionRow = tableSessionRes.rows[0];
+            let effectiveCustomerName = cleanCustomerName;
+            let effectiveCustomerPhone = phoneCheck.normalized;
+            let effectiveSessionToken = generateSecureToken(24);
+            if (tableSessionRow) {
+                const sentToken = (params.sessionToken ?? '').trim();
+                if (!sentToken ||
+                    !timingSafeEqualString(tableSessionRow.session_token, sentToken)) {
+                    const holderName = (tableSessionRow.customer_name ?? '').trim() ||
+                        `Meja ${tableRow.table_number}`;
+                    throw new TableSessionConflictError('JOIN_REQUIRED', `Meja ${tableRow.table_number} sudah memiliki sesi aktif atas nama ${holderName}. Silakan bergabung terlebih dahulu.`, {
+                        holderName,
+                        hasActiveOrder: false,
+                        expiresAt: tableSessionRow.expires_at instanceof Date
+                            ? tableSessionRow.expires_at.toISOString()
+                            : tableSessionRow.expires_at
+                                ? new Date(tableSessionRow.expires_at).toISOString()
+                                : null,
+                    });
+                }
+                effectiveCustomerName = tableSessionRow.customer_name;
+                effectiveCustomerPhone = tableSessionRow.customer_phone;
+                effectiveSessionToken = tableSessionRow.session_token;
             }
-            if (!phoneCheck.valid) {
-                throw Object.assign(new Error('Nomor telepon wajib diisi (format +62, 9–13 digit).'), { statusCode: 400 });
+            else if (params.sessionToken) {
+                throw new TableSessionConflictError('SESSION_EXPIRED', 'Sesi meja telah kedaluwarsa karena belum memesan selama 30 menit. Silakan mulai ulang.');
+            }
+            else {
+                if (!effectiveCustomerName) {
+                    throw Object.assign(new Error('Nama pelanggan wajib diisi.'), {
+                        statusCode: 400,
+                    });
+                }
+                if (!phoneCheck.valid) {
+                    throw Object.assign(new Error('Nomor telepon wajib diisi (format +62, 9–13 digit).'), { statusCode: 400 });
+                }
             }
             const orderYear = formatWibYear(now);
             const counterRes = await client.query(`INSERT INTO order_counters (order_year, last_seq, updated_at)
@@ -366,7 +400,6 @@ export async function submitCustomerOrder(params) {
             const seqRes = await client.query(`SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`);
             const seqPad = String(Number(seqRes.rows[0]?.nextval || '1')).padStart(3, '0');
             const newOrderId = `#LN-${dateStamp}-${seqPad}`;
-            const sessionToken = generateSecureToken(24);
             const initialTotal = validatedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
             const insertedOrderRes = await client.query(`INSERT INTO orders
      (id, order_year, order_year_seq, order_number, table_id, table_number, session_token, customer_name, customer_phone, status, note,
@@ -379,9 +412,9 @@ export async function submitCustomerOrder(params) {
                 orderNumber,
                 tableRow.id,
                 tableRow.table_number,
-                sessionToken,
-                cleanCustomerName,
-                phoneCheck.normalized,
+                effectiveSessionToken,
+                effectiveCustomerName,
+                effectiveCustomerPhone,
                 cleanOrderNote,
                 initialTotal,
                 `${wibTime} WIB`,
@@ -408,6 +441,7 @@ export async function submitCustomerOrder(params) {
            updated_at = NOW()
        WHERE id = $2
        RETURNING *`, [orderRow.id, tableRow.id]);
+        await linkTableSessionToOrder(client, tableRow.id, orderRow.id);
         const { rows: allItemRows } = await client.query(`SELECT * FROM order_items
        WHERE order_id = $1
        ORDER BY batch_number ASC, created_at ASC, id ASC`, [orderRow.id]);
@@ -634,14 +668,22 @@ export async function modifyOrderItems(params) {
         if (orderRow.status !== 'Diproses') {
             throw Object.assign(new Error('Hanya pesanan berstatus Diproses yang dapat diubah.'), { statusCode: 409 });
         }
-        let hasNewAdditions = false;
-        let hasOrderModifications = false;
+        let hasPrintedItemChanges = false;
+        let nextBatchCount = orderRow.batch_count;
+        let batchIncremented = false;
+        const ensureNextBatchForAddition = () => {
+            if (orderRow.is_printed && !batchIncremented && !hasPrintedItemChanges) {
+                nextBatchCount = orderRow.batch_count + 1;
+                batchIncremented = true;
+            }
+        };
         // 1. Hapus item yang dipilih kasir
         if (Array.isArray(params.removeItemIds) && params.removeItemIds.length > 0) {
             const delRes = await client.query(`DELETE FROM order_items
-         WHERE order_id = $1 AND id::text = ANY($2::text[])`, [orderRow.id, params.removeItemIds]);
-            if ((delRes.rowCount ?? 0) > 0) {
-                hasOrderModifications = true;
+         WHERE order_id = $1 AND id::text = ANY($2::text[])
+         RETURNING is_printed`, [orderRow.id, params.removeItemIds]);
+            if (delRes.rows.some((r) => Boolean(r.is_printed))) {
+                hasPrintedItemChanges = true;
             }
         }
         // 2. Ubah jumlah (quantity) / catatan pada item yang sudah ada
@@ -653,24 +695,43 @@ export async function modifyOrderItems(params) {
                 if (!targetItemId)
                     continue;
                 if (qty <= 0) {
-                    const delRes = await client.query(`DELETE FROM order_items WHERE order_id = $1 AND id::text = $2::text`, [orderRow.id, targetItemId]);
-                    if ((delRes.rowCount ?? 0) > 0) {
-                        hasOrderModifications = true;
+                    const delRes = await client.query(`DELETE FROM order_items
+             WHERE order_id = $1 AND id::text = $2::text
+             RETURNING is_printed`, [orderRow.id, targetItemId]);
+                    if (delRes.rows.some((r) => Boolean(r.is_printed))) {
+                        hasPrintedItemChanges = true;
                     }
                 }
                 else {
-                    const prevRes = await client.query(`SELECT quantity, note FROM order_items WHERE order_id = $1 AND id::text = $2::text`, [orderRow.id, targetItemId]);
+                    const prevRes = await client.query(`SELECT menu_id, menu_name_snapshot, unit_price, image_snapshot, quantity, note, is_printed
+             FROM order_items
+             WHERE order_id = $1 AND id::text = $2::text`, [orderRow.id, targetItemId]);
                     if (prevRes.rowCount === 0) {
                         throw Object.assign(new Error(`Item pesanan (ID: ${targetItemId}) tidak ditemukan untuk diubah jumlahnya.`), { statusCode: 404 });
                     }
-                    const prevQty = Number(prevRes.rows[0].quantity);
-                    const prevNote = (prevRes.rows[0].note ?? '').trim();
+                    const prev = prevRes.rows[0];
+                    const prevQty = Number(prev.quantity);
+                    const prevNote = (prev.note ?? '').trim();
+                    const prevIsPrinted = Boolean(prev.is_printed);
                     const nextItemNote = upd.note !== undefined ? upd.note.trim() : prevNote;
-                    if (qty > prevQty) {
-                        hasNewAdditions = true;
+                    // Penambahan jumlah murni (+) pada item yang sudah tercetak:
+                    // samakan dengan alur QR pelanggan (baris lama tetap Sudah Dicetak, selisih jadi baris baru)
+                    if (prevIsPrinted && qty > prevQty && nextItemNote === prevNote) {
+                        ensureNextBatchForAddition();
+                        await upsertUnprintedOrderItem(client, {
+                            orderId: orderRow.id,
+                            menuId: prev.menu_id,
+                            batchNumber: nextBatchCount,
+                            name: prev.menu_name_snapshot,
+                            price: Number(prev.unit_price),
+                            quantity: qty - prevQty,
+                            image: prev.image_snapshot ?? '',
+                            note: '',
+                        });
+                        continue;
                     }
-                    if (qty !== prevQty || nextItemNote !== prevNote) {
-                        hasOrderModifications = true;
+                    if (prevIsPrinted && (qty !== prevQty || nextItemNote !== prevNote)) {
+                        hasPrintedItemChanges = true;
                     }
                     await client.query(`UPDATE order_items
              SET quantity = $1::int,
@@ -680,31 +741,27 @@ export async function modifyOrderItems(params) {
                 }
             }
         }
-        // Jika ada perubahan item (edit jumlah/catatan/hapus menu), tandai ulang seluruh item
-        // agar tiket pengganti yang dicetak memuat daftar menu terbaru secara utuh
-        if (hasOrderModifications) {
+        // Reset cetak ulang penuh HANYA jika item yang sudah pernah dicetak dikurangi, dihapus, atau diubah catatannya
+        if (hasPrintedItemChanges) {
             await client.query(`UPDATE order_items
          SET is_printed = FALSE
          WHERE order_id = $1`, [orderRow.id]);
+            nextBatchCount = orderRow.batch_count;
         }
         // 3. Tambah menu baru ke pesanan aktif
-        let nextBatchCount = orderRow.batch_count;
         if (Array.isArray(params.addItems) && params.addItems.length > 0) {
             const menuIds = [...new Set(params.addItems.map((i) => i.menuId))];
             const menuRes = await client.query(`SELECT id, name, price, image_url, is_active, is_deleted
          FROM menus
          WHERE id = ANY($1::varchar[])`, [menuIds]);
             const menuMap = new Map(menuRes.rows.map((m) => [m.id, m]));
-            if (orderRow.is_printed && !hasOrderModifications) {
-                nextBatchCount = orderRow.batch_count + 1;
-            }
+            ensureNextBatchForAddition();
             for (const addItem of params.addItems) {
                 const m = menuMap.get(addItem.menuId);
                 if (!m || m.is_deleted || !m.is_active) {
                     throw Object.assign(new Error(`Menu ${m?.name || addItem.menuId} sedang tidak tersedia.`), { statusCode: 400 });
                 }
                 const qty = Math.max(1, Math.floor(Number(addItem.quantity) || 1));
-                hasNewAdditions = true;
                 await upsertUnprintedOrderItem(client, {
                     orderId: orderRow.id,
                     menuId: m.id,
@@ -719,6 +776,7 @@ export async function modifyOrderItems(params) {
         }
         // 4. Pastikan minimal masih ada 1 item tersisa di dalam pesanan
         const countRes = await client.query(`SELECT COUNT(*)::text AS cnt,
+              COUNT(*) FILTER (WHERE is_printed = FALSE)::text AS unprinted_cnt,
               COALESCE(SUM(unit_price * quantity), 0)::text AS total
        FROM order_items
        WHERE order_id = $1`, [orderRow.id]);
@@ -728,7 +786,7 @@ export async function modifyOrderItems(params) {
         }
         const newTotal = Number(countRes.rows[0]?.total || '0');
         const nextNote = params.note !== undefined ? params.note.trim() : orderRow.note;
-        const nextIsPrinted = hasNewAdditions || hasOrderModifications ? false : orderRow.is_printed;
+        const nextIsPrinted = Number(countRes.rows[0]?.unprinted_cnt || '0') === 0;
         const updatedOrderRes = await client.query(`UPDATE orders
        SET subtotal = $1,
            total_amount = $1,
@@ -799,6 +857,7 @@ export async function cancelOrder(orderId, reason) {
                 updatedTable = mapTableRowToDto(tRes.rows[0]);
         }
         else {
+            await clearTableSession(client, orderRow.table_id);
             const tRes = await client.query(`UPDATE tables
          SET status = 'Tersedia',
              active_order_id = NULL,
@@ -830,6 +889,46 @@ export async function markOrdersPrinted(orderIds) {
         await client.query(`UPDATE order_items
        SET is_printed = TRUE
        WHERE order_id = ANY($1::varchar[]) AND is_printed = FALSE`, [orderIds]);
+        // Gabungkan item Sudah Dicetak yang sama (menu_id & unit_price sama) pada nota yang sama
+        const printedRes = await client.query(`SELECT oi.id::text AS id, oi.order_id, oi.menu_id, oi.unit_price, oi.quantity, oi.note
+       FROM order_items oi
+       WHERE oi.order_id = ANY($1::varchar[])
+         AND oi.is_printed = TRUE
+       ORDER BY oi.order_id ASC, oi.batch_number ASC, oi.created_at ASC, oi.id ASC
+       FOR UPDATE`, [orderIds]);
+        const grouped = new Map();
+        for (const row of printedRes.rows) {
+            const key = JSON.stringify([row.order_id, row.menu_id, Number(row.unit_price)]);
+            const bucket = grouped.get(key);
+            if (bucket) {
+                bucket.push(row);
+            }
+            else {
+                grouped.set(key, [row]);
+            }
+        }
+        const idsToDelete = [];
+        for (const group of grouped.values()) {
+            if (group.length <= 1)
+                continue;
+            const survivor = group[0];
+            let totalQty = Number(survivor.quantity);
+            let mergedNote = (survivor.note ?? '').trim();
+            for (const dup of group.slice(1)) {
+                const dupQty = Number(dup.quantity);
+                mergedNote = mergeOrderItemNotes(totalQty, mergedNote, dupQty, (dup.note ?? '').trim());
+                totalQty += dupQty;
+                idsToDelete.push(dup.id);
+            }
+            await client.query(`UPDATE order_items
+         SET quantity = $1::int,
+             note = $2::text
+         WHERE id::text = $3::text`, [totalQty, mergedNote, survivor.id]);
+        }
+        if (idsToDelete.length > 0) {
+            await client.query(`DELETE FROM order_items
+         WHERE id::text = ANY($1::text[])`, [idsToDelete]);
+        }
     });
     const updated = [];
     for (const id of orderIds) {

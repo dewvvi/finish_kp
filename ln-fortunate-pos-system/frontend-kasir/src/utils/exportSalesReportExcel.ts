@@ -1,17 +1,21 @@
 import type { Borders, Fill, Worksheet } from 'exceljs';
 
-export interface ExcelTableMenuBreakdownItem {
-  menuName: string;
-  quantity: number;
-  revenue: number;
-}
-
 export interface ExcelTableSalesReportRow {
   tableNumber: string;
   tableCode: string;
   orderCount: number;
   revenue: number;
-  menuBreakdown: ExcelTableMenuBreakdownItem[];
+}
+
+export interface ExcelOrderDetailReportRow {
+  orderId: string;
+  orderNumber: string;
+  orderDate: string; // YYYY-MM-DD
+  tableNumber: string;
+  customerName: string;
+  menuSummary: string;
+  totalQty: number;
+  totalAmount: number;
 }
 
 export interface ExcelTopMenuReportRow {
@@ -34,6 +38,7 @@ export interface ExcelSalesReportData {
     totalRevenue: number;
   };
   byTable: ExcelTableSalesReportRow[];
+  orderDetails: ExcelOrderDetailReportRow[];
   topMenus: ExcelTopMenuReportRow[];
 }
 
@@ -46,7 +51,11 @@ export interface ExportSalesReportExcelParams {
 }
 
 type WorkbookConstructor = new () => import('exceljs').Workbook;
-
+function formatDateOnlyId(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((isoDate ?? '').trim());
+  if (!match) return isoDate || '-';
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
 const FONT_NAME = 'Calibri';
 
 const TITLE_FILL: Fill = {
@@ -405,54 +414,48 @@ export async function exportSalesReportToExcel({
   }
 
   // =========================================================================
-  // SHEET 2: Menu per Meja
+  // SHEET 2: Detail Pesanan
   // =========================================================================
-  const detailSheet = workbook.addWorksheet('Menu per Meja', {
+  const detailSheet = workbook.addWorksheet('Detail Pesanan', {
     properties: { tabColor: { argb: 'FF8B5E3C' } },
   });
   const detailCols: ColumnSpec[] = [
-    { header: 'Kode Meja', align: 'center', numFmt: '@', minWidth: 15 },
-    { header: 'Meja', align: 'left', numFmt: '@', minWidth: 16 },
-    { header: 'Nama Menu', align: 'left', minWidth: 30, maxWidth: 46, wrapText: true },
-    { header: 'Jumlah (Porsi)', align: 'right', numFmt: '#,##0', minWidth: 17 },
-    { header: 'Pendapatan (Rp)', align: 'right', numFmt: '"Rp"#,##0', minWidth: 22 },
+    { header: 'No. Pesanan', align: 'center', numFmt: '@', minWidth: 16 },
+    { header: 'Tanggal', align: 'center', numFmt: '@', minWidth: 14 },
+    { header: 'Meja', align: 'center', numFmt: '@', minWidth: 12 },
+    { header: 'Nama Pemesan', align: 'left', minWidth: 20, maxWidth: 32, wrapText: true },
+    { header: 'Menu Dipesan', align: 'left', minWidth: 34, maxWidth: 60, wrapText: true },
+    { header: 'Total (Rp)', align: 'right', numFmt: '"Rp"#,##0', minWidth: 20 },
   ];
 
   setupSheetHeader(
     detailSheet,
     detailCols.length,
-    '2. Rincian Menu Terjual Per Meja',
+    '2. Detail Pesanan',
     periodLabel,
     downloadedAtLabel
   );
 
-  const tablesWithOrders = report.byTable.filter(
-    (row) => row.orderCount > 0 && row.menuBreakdown.length > 0
+  const orderDetails = report.orderDetails ?? [];
+  const detailRows: Array<Array<string | number>> = orderDetails.map((ord) => [
+    ord.orderNumber,
+    formatDateOnlyId(ord.orderDate),
+    `Meja ${ord.tableNumber}`,
+    ord.customerName || '-',
+    ord.menuSummary || '-',
+    ord.totalAmount,
+  ]);
+  const detailTotalAmount = orderDetails.reduce(
+    (sum, ord) => sum + ord.totalAmount,
+    0
   );
-  const detailRows: Array<Array<string | number>> = [];
-  let detailTotalQty = 0;
-  let detailTotalRevenue = 0;
-
-  for (const row of tablesWithOrders) {
-    for (const item of row.menuBreakdown) {
-      detailRows.push([
-        String(row.tableCode),
-        `Meja ${row.tableNumber}`,
-        item.menuName,
-        item.quantity,
-        item.revenue,
-      ]);
-      detailTotalQty += item.quantity;
-      detailTotalRevenue += item.revenue;
-    }
-  }
 
   if (detailRows.length === 0) {
     renderEmptyRow(
       detailSheet,
       detailCols.length,
       detailCols,
-      'Belum ada rincian menu terjual pada periode ini.'
+      'Belum ada pesanan selesai pada periode ini.'
     );
   } else {
     writeTableHeader(detailSheet, detailCols);
@@ -462,15 +465,11 @@ export async function exportSalesReportToExcel({
     const totalRow = detailSheet.getRow(totalRowNum);
     totalRow.height = 25;
     totalRow.getCell(1).value = 'TOTAL';
-    detailSheet.mergeCells(totalRowNum, 2, totalRowNum, 3);
-    totalRow.getCell(2).value = 'Total Keseluruhan';
-    totalRow.getCell(4).value = {
-      formula: `SUM(D${firstDataRow}:D${lastDataRow})`,
-      result: detailTotalQty,
-    };
-    totalRow.getCell(5).value = {
-      formula: `SUM(E${firstDataRow}:E${lastDataRow})`,
-      result: detailTotalRevenue,
+    detailSheet.mergeCells(totalRowNum, 2, totalRowNum, 5);
+    totalRow.getCell(2).value = `Total Keseluruhan (${orderDetails.length} Pesanan)`;
+    totalRow.getCell(6).value = {
+      formula: `SUM(F${firstDataRow}:F${lastDataRow})`,
+      result: detailTotalAmount,
     };
 
     detailCols.forEach((col, idx) => {
@@ -478,14 +477,17 @@ export async function exportSalesReportToExcel({
       cell.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF2D1B0E' } };
       cell.fill = TOTAL_FILL;
       cell.border = TOTAL_BORDER;
-      cell.alignment = { horizontal: idx === 1 ? 'left' : col.align, vertical: 'middle' };
-      if (col.numFmt && idx >= 3) {
+      cell.alignment = {
+        horizontal: idx === 1 ? 'left' : col.align,
+        vertical: 'middle',
+      };
+      if (col.numFmt && idx === 5) {
         cell.numFmt = col.numFmt;
       }
     });
 
     applyColumnWidths(detailSheet, detailCols, detailRows, [
-      ['TOTAL', '', '', detailTotalQty, detailTotalRevenue],
+      ['TOTAL', '', '', '', '', detailTotalAmount],
     ]);
     finalizeTableView(detailSheet, detailCols.length, lastDataRow);
   }
@@ -507,7 +509,7 @@ export async function exportSalesReportToExcel({
   setupSheetHeader(
     topSheet,
     topCols.length,
-    '3. Ringkasan Menu Terjual (Urut Terbanyak Dipesan)',
+    '3. Menu Terlaris',
     periodLabel,
     downloadedAtLabel
   );

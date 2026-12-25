@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { formatWibTime } from '../utils/crypto.js';
 import { getOrderById } from './orderService.js';
 import { mapTableRowToDto } from './tableService.js';
+import { clearTableSession } from './tableSessionService.js';
 /**
  * Menyiapkan sesi pembayaran QRIS untuk suatu nota aktif.
  * - Pada mode MANUAL_QRIS: membuat / mengambil record PENDING_VERIFICATION
@@ -130,6 +131,7 @@ export async function confirmOrderPayment(params) {
        WHERE id = $1
          AND (active_order_id = $2 OR status = 'Sedang digunakan')
        RETURNING *`, [orderRow.table_id, orderRow.id]);
+        await clearTableSession(client, orderRow.table_id);
         const hydratedOrder = await getOrderById(orderRow.id);
         if (!hydratedOrder) {
             throw new Error('Gagal memuat ulang detail nota setelah pelunasan.');

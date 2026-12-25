@@ -11,6 +11,14 @@ import {
   toTableCode,
 } from '../utils/crypto.js';
 import { mapTableRowToDto } from './tableService.js';
+import {
+  clearExpiredUnorderedSessions,
+  clearTableSession,
+  ensureTableSessionsSchema,
+  linkTableSessionToOrder,
+  TableSessionConflictError,
+  type TableSessionRow,
+} from './tableSessionService.js';
 
 interface OrderRow {
   id: string;
@@ -386,6 +394,7 @@ export async function submitCustomerOrder(params: {
   }
 
   await ensureOrderItemsPrintColumn();
+  await ensureTableSessionsSchema();
 
   return withTransaction(async (client) => {
     const normalizedNum = normalizeTableNumber(params.tableIdentifier);
@@ -521,16 +530,22 @@ export async function submitCustomerOrder(params: {
     let orderRow: OrderRow;
     let isNewOrder: boolean;
 
+    await clearExpiredUnorderedSessions(client, tableRow.id);
+
     if (activeOrderRes.rowCount && activeOrderRes.rowCount > 0) {
       orderRow = activeOrderRes.rows[0];
       isNewOrder = false;
 
       if (
-        params.sessionToken &&
-        !timingSafeEqualString(orderRow.session_token, params.sessionToken)
+        !params.sessionToken ||
+        !timingSafeEqualString(orderRow.session_token, params.sessionToken.trim())
       ) {
-        console.warn(
-          `[OrderService] Session token mismatch on table ${tableRow.table_number}, verified via physical table QR token.`
+        const holderName =
+          (orderRow.customer_name ?? '').trim() || `Meja ${tableRow.table_number}`;
+        throw new TableSessionConflictError(
+          'JOIN_REQUIRED',
+          `Meja ${tableRow.table_number} sudah memiliki pesanan atas nama ${holderName}. Silakan bergabung terlebih dahulu.`,
+          { holderName, hasActiveOrder: true, expiresAt: null }
         );
       }
 
@@ -588,16 +603,60 @@ export async function submitCustomerOrder(params: {
       orderRow = updatedOrderRes.rows[0];
     } else {
       isNewOrder = true;
-      if (!cleanCustomerName) {
-        throw Object.assign(new Error('Nama pelanggan wajib diisi.'), {
-          statusCode: 400,
-        });
-      }
-      if (!phoneCheck.valid) {
-        throw Object.assign(
-          new Error('Nomor telepon wajib diisi (format +62, 9–13 digit).'),
-          { statusCode: 400 }
+      const tableSessionRes = await client.query<TableSessionRow>(
+        `SELECT * FROM table_sessions WHERE table_id = $1 FOR UPDATE`,
+        [tableRow.id]
+      );
+      const tableSessionRow = tableSessionRes.rows[0];
+
+      let effectiveCustomerName = cleanCustomerName;
+      let effectiveCustomerPhone = phoneCheck.normalized;
+      let effectiveSessionToken = generateSecureToken(24);
+
+      if (tableSessionRow) {
+        const sentToken = (params.sessionToken ?? '').trim();
+        if (
+          !sentToken ||
+          !timingSafeEqualString(tableSessionRow.session_token, sentToken)
+        ) {
+          const holderName =
+            (tableSessionRow.customer_name ?? '').trim() ||
+            `Meja ${tableRow.table_number}`;
+          throw new TableSessionConflictError(
+            'JOIN_REQUIRED',
+            `Meja ${tableRow.table_number} sudah memiliki sesi aktif atas nama ${holderName}. Silakan bergabung terlebih dahulu.`,
+            {
+              holderName,
+              hasActiveOrder: false,
+              expiresAt:
+                tableSessionRow.expires_at instanceof Date
+                  ? tableSessionRow.expires_at.toISOString()
+                  : tableSessionRow.expires_at
+                    ? new Date(tableSessionRow.expires_at).toISOString()
+                    : null,
+            }
+          );
+        }
+        effectiveCustomerName = tableSessionRow.customer_name;
+        effectiveCustomerPhone = tableSessionRow.customer_phone;
+        effectiveSessionToken = tableSessionRow.session_token;
+      } else if (params.sessionToken) {
+        throw new TableSessionConflictError(
+          'SESSION_EXPIRED',
+          'Sesi meja telah kedaluwarsa karena belum memesan selama 30 menit. Silakan mulai ulang.'
         );
+      } else {
+        if (!effectiveCustomerName) {
+          throw Object.assign(new Error('Nama pelanggan wajib diisi.'), {
+            statusCode: 400,
+          });
+        }
+        if (!phoneCheck.valid) {
+          throw Object.assign(
+            new Error('Nomor telepon wajib diisi (format +62, 9–13 digit).'),
+            { statusCode: 400 }
+          );
+        }
       }
 
       const orderYear = formatWibYear(now);
@@ -619,7 +678,7 @@ export async function submitCustomerOrder(params: {
       );
       const seqPad = String(Number(seqRes.rows[0]?.nextval || '1')).padStart(3, '0');
       const newOrderId = `#LN-${dateStamp}-${seqPad}`;
-      const sessionToken = generateSecureToken(24);
+
       const initialTotal = validatedItems.reduce(
         (sum, i) => sum + i.price * i.quantity,
         0
@@ -638,9 +697,9 @@ export async function submitCustomerOrder(params: {
           orderNumber,
           tableRow.id,
           tableRow.table_number,
-          sessionToken,
-          cleanCustomerName,
-          phoneCheck.normalized,
+          effectiveSessionToken,
+          effectiveCustomerName,
+          effectiveCustomerPhone,
           cleanOrderNote,
           initialTotal,
           `${wibTime} WIB`,
@@ -676,6 +735,7 @@ export async function submitCustomerOrder(params: {
        RETURNING *`,
       [orderRow.id, tableRow.id]
     );
+    await linkTableSessionToOrder(client, tableRow.id, orderRow.id);
 
     const { rows: allItemRows } = await client.query<OrderItemRow>(
       `SELECT * FROM order_items
@@ -1244,12 +1304,12 @@ export async function modifyOrderItems(params: {
       order: hydrateOrder(updatedOrderRes.rows[0], allItemRows),
       table: tableRes.rows[0]
         ? mapTableRowToDto({
-            ...tableRes.rows[0],
-            active_order_number:
-              tableRes.rows[0].active_order_id === updatedOrderRes.rows[0].id
-                ? updatedOrderRes.rows[0].order_number
-                : undefined,
-          })
+          ...tableRes.rows[0],
+          active_order_number:
+            tableRes.rows[0].active_order_id === updatedOrderRes.rows[0].id
+              ? updatedOrderRes.rows[0].order_number
+              : undefined,
+        })
         : undefined,
     };
   });
@@ -1319,6 +1379,7 @@ export async function cancelOrder(
       );
       if (tRes.rows[0]) updatedTable = mapTableRowToDto(tRes.rows[0]);
     } else {
+      await clearTableSession(client, orderRow.table_id);
       const tRes = await client.query(
         `UPDATE tables
          SET status = 'Tersedia',
@@ -1363,6 +1424,72 @@ export async function markOrdersPrinted(orderIds: string[]): Promise<Order[]> {
        WHERE order_id = ANY($1::varchar[]) AND is_printed = FALSE`,
       [orderIds]
     );
+
+    // Gabungkan item Sudah Dicetak yang sama (menu_id & unit_price sama) pada nota yang sama
+    const printedRes = await client.query<{
+      id: string;
+      order_id: string;
+      menu_id: string;
+      unit_price: number | string;
+      quantity: number | string;
+      note: string | null;
+    }>(
+      `SELECT oi.id::text AS id, oi.order_id, oi.menu_id, oi.unit_price, oi.quantity, oi.note
+       FROM order_items oi
+       WHERE oi.order_id = ANY($1::varchar[])
+         AND oi.is_printed = TRUE
+       ORDER BY oi.order_id ASC, oi.batch_number ASC, oi.created_at ASC, oi.id ASC
+       FOR UPDATE`,
+      [orderIds]
+    );
+
+    const grouped = new Map<string, typeof printedRes.rows>();
+    for (const row of printedRes.rows) {
+      const key = JSON.stringify([row.order_id, row.menu_id, Number(row.unit_price)]);
+      const bucket = grouped.get(key);
+      if (bucket) {
+        bucket.push(row);
+      } else {
+        grouped.set(key, [row]);
+      }
+    }
+
+    const idsToDelete: string[] = [];
+    for (const group of grouped.values()) {
+      if (group.length <= 1) continue;
+
+      const survivor = group[0];
+      let totalQty = Number(survivor.quantity);
+      let mergedNote = (survivor.note ?? '').trim();
+
+      for (const dup of group.slice(1)) {
+        const dupQty = Number(dup.quantity);
+        mergedNote = mergeOrderItemNotes(
+          totalQty,
+          mergedNote,
+          dupQty,
+          (dup.note ?? '').trim()
+        );
+        totalQty += dupQty;
+        idsToDelete.push(dup.id);
+      }
+
+      await client.query(
+        `UPDATE order_items
+         SET quantity = $1::int,
+             note = $2::text
+         WHERE id::text = $3::text`,
+        [totalQty, mergedNote, survivor.id]
+      );
+    }
+
+    if (idsToDelete.length > 0) {
+      await client.query(
+        `DELETE FROM order_items
+         WHERE id::text = ANY($1::text[])`,
+        [idsToDelete]
+      );
+    }
   });
 
   const updated: Order[] = [];

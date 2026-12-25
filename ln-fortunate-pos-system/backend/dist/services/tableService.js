@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import { pool, withTransaction } from '../db/pool.js';
 import { buildTableQrUrl, generateSecureToken, normalizeTableNumber, timingSafeEqualString, toTableCode, } from '../utils/crypto.js';
+import { clearTableSession } from './tableSessionService.js';
 function normalizeTableFloor(value) {
     return Number(value) === 2 ? 2 : 1;
 }
@@ -229,6 +230,7 @@ export async function confirmTableCleaned(identifier) {
         if (activeOrderCheck.rowCount && activeOrderCheck.rowCount > 0) {
             throw Object.assign(new Error('Meja masih memiliki nota aktif yang belum dibayar.'), { statusCode: 409 });
         }
+        await clearTableSession(client, current.id);
         const { rows } = await client.query(`UPDATE tables
        SET status = 'Tersedia',
            active_order_id = NULL,

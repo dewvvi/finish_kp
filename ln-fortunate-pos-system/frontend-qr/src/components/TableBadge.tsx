@@ -2,6 +2,7 @@ import React from 'react';
 
 interface TableBadgeProps {
   tableNumber: string;
+  customerName?: string | null;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }
@@ -30,7 +31,8 @@ export const TableIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h
 );
 
 export const TableBadge: React.FC<TableBadgeProps> = ({
-  tableNumber,
+tableNumber,
+  customerName,
   size = 'sm',
   className = '',
 }) => {
@@ -62,14 +64,20 @@ export const TableBadge: React.FC<TableBadgeProps> = ({
     );
   }
 
+  const cleanName = customerName?.trim() ?? '';
+  const showCustomerName =
+    cleanName.length > 0 &&
+    cleanName.toLowerCase() !== `meja ${tableNumber}`.toLowerCase();
+
   // Small static pill in sticky header (top-right)
   return (
     <div
-      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#F3ECE0] border border-[#E7DDCD] text-[#3D271D] text-xs font-semibold shadow-2xs select-none ${className}`}
+      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#F3ECE0] border border-[#E7DDCD] text-[#3D271D] text-xs font-semibold shadow-2xs select-none min-w-0 max-w-[175px] ${className}`}
     >
-      <TableIcon className="w-3.5 h-3.5 text-[#3D271D]" />
-      <span className="font-serif-brand font-medium tracking-tight">
+      <TableIcon className="w-3.5 h-3.5 text-[#3D271D] shrink-0" />
+      <span className="truncate">
         Meja {tableNumber}
+        {showCustomerName ? ` - ${cleanName}` : ''}
       </span>
     </div>
   );

@@ -25,7 +25,7 @@ export async function getSalesReport(params) {
     if (startDate > endDate) {
         throw Object.assign(new Error('Tanggal awal tidak boleh lebih besar dari tanggal akhir.'), { statusCode: 400 });
     }
-    // 1. Ambil daftar seluruh meja aktif agar meja dengan 0 pesanan tetap terlihat
+    // 1. Ambil daftar seluruh meja aktif agar opsi filter meja kosong tetap tersedia bila dibutuhkan
     const tablesRes = await pool.query(`SELECT table_number, table_code
      FROM tables
      WHERE is_active = TRUE
@@ -40,18 +40,43 @@ export async function getSalesReport(params) {
      WHERE o.status = 'Selesai'
        AND DATE(COALESCE(o.paid_at, o.created_at) AT TIME ZONE 'Asia/Jakarta') BETWEEN $1::date AND $2::date
      GROUP BY o.table_number`, [startDate, endDate]);
-    // 3. Rincian menu per meja untuk fitur baris lipat (expandable row) pada Tabel 1
-    const tableItemsRes = await pool.query(`SELECT
-       o.table_number,
-       MAX(oi.menu_name_snapshot) AS menu_name,
-       COALESCE(SUM(oi.quantity), 0)::int AS quantity,
-       COALESCE(SUM(oi.unit_price * oi.quantity), 0)::bigint::text AS revenue
-     FROM orders o
-     JOIN order_items oi ON oi.order_id = o.id
-     WHERE o.status = 'Selesai'
-       AND DATE(COALESCE(o.paid_at, o.created_at) AT TIME ZONE 'Asia/Jakarta') BETWEEN $1::date AND $2::date
-     GROUP BY o.table_number, oi.menu_id
-     ORDER BY o.table_number ASC, quantity DESC, menu_name ASC`, [startDate, endDate]);
+    // 3. Rincian setiap pesanan selesai (urut awal → akhir periode, tanggal saja, menu ringkas tanpa catatan)
+    const orderDetailsRes = await pool.query(`WITH order_item_agg AS (
+       SELECT
+         o.id AS order_id,
+         COALESCE(NULLIF(BTRIM(o.order_number), ''), o.id) AS order_number,
+         o.table_number,
+         COALESCE(NULLIF(BTRIM(o.customer_name), ''), '-') AS customer_name,
+         COALESCE(o.paid_at, o.created_at) AS effective_at,
+         oi.menu_id,
+         COALESCE(NULLIF(BTRIM(MAX(oi.menu_name_snapshot)), ''), 'Menu') AS menu_name,
+         COALESCE(SUM(oi.quantity), 0)::int AS qty,
+         COALESCE(SUM(oi.unit_price * oi.quantity), 0)::bigint AS item_revenue
+       FROM orders o
+       JOIN order_items oi ON oi.order_id = o.id
+       WHERE o.status = 'Selesai'
+         AND DATE(COALESCE(o.paid_at, o.created_at) AT TIME ZONE 'Asia/Jakarta') BETWEEN $1::date AND $2::date
+       GROUP BY
+         o.id,
+         o.order_number,
+         o.table_number,
+         o.customer_name,
+         o.paid_at,
+         o.created_at,
+         oi.menu_id
+     )
+     SELECT
+       order_id,
+       order_number,
+       table_number,
+       customer_name,
+       TO_CHAR(effective_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS order_date,
+       STRING_AGG(menu_name || ' x' || qty::text, ', ' ORDER BY menu_name ASC) AS menu_summary,
+       COALESCE(SUM(qty), 0)::int AS total_qty,
+       COALESCE(SUM(item_revenue), 0)::bigint::text AS total_amount
+     FROM order_item_agg
+     GROUP BY order_id, order_number, table_number, customer_name, effective_at
+     ORDER BY effective_at ASC, order_number ASC`, [startDate, endDate]);
     // 4. Ringkasan seluruh menu terjual diurutkan dari jumlah dipesan terbanyak
     const topMenusRes = await pool.query(`SELECT
        oi.menu_id,
@@ -74,16 +99,6 @@ export async function getSalesReport(params) {
             revenue: Number(r.revenue || '0'),
         },
     ]));
-    const breakdownByTableNum = new Map();
-    for (const row of tableItemsRes.rows) {
-        const list = breakdownByTableNum.get(row.table_number) ?? [];
-        list.push({
-            menuName: row.menu_name,
-            quantity: Number(row.quantity || 0),
-            revenue: Number(row.revenue || '0'),
-        });
-        breakdownByTableNum.set(row.table_number, list);
-    }
     // Gabungkan daftar meja aktif + meja historis (jika ada meja yang sempat dihapus/dinonaktifkan)
     const allTableNumbers = new Set();
     const codeMap = new Map();
@@ -105,9 +120,18 @@ export async function getSalesReport(params) {
             tableCode: codeMap.get(tableNum) || toTableCode(tableNum),
             orderCount: stats?.orderCount ?? 0,
             revenue: stats?.revenue ?? 0,
-            menuBreakdown: breakdownByTableNum.get(tableNum) ?? [],
         };
     });
+    const orderDetails = orderDetailsRes.rows.map((r) => ({
+        orderId: r.order_id,
+        orderNumber: r.order_number,
+        orderDate: r.order_date,
+        tableNumber: r.table_number,
+        customerName: r.customer_name,
+        menuSummary: r.menu_summary,
+        totalQty: Number(r.total_qty || 0),
+        totalAmount: Number(r.total_amount || '0'),
+    }));
     const topMenus = topMenusRes.rows.map((r, idx) => ({
         rank: idx + 1,
         menuId: r.menu_id,
@@ -127,6 +151,7 @@ export async function getSalesReport(params) {
             totalRevenue,
         },
         byTable,
+        orderDetails,
         topMenus,
     };
 }

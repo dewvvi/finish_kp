@@ -152,24 +152,123 @@ export function mapBackendOrderToReceipt(
   };
 }
 
-export async function validateQrTableSession(
-  tableParam: string,
-  qrToken: string
-): Promise<{
+export class QrApiError extends Error {
+  status: number;
+  code?: string;
+  holderName?: string;
+  hasActiveOrder?: boolean;
+  expiresAt?: string | null;
+  serverNow?: string;
+
+  constructor(
+    message: string,
+    status: number,
+    data?: {
+      code?: string;
+      holderName?: string;
+      hasActiveOrder?: boolean;
+      expiresAt?: string | null;
+      serverNow?: string;
+    }
+  ) {
+    super(message);
+    this.name = 'QrApiError';
+    this.status = status;
+    this.code = data?.code;
+    this.holderName = data?.holderName;
+    this.hasActiveOrder = data?.hasActiveOrder;
+    this.expiresAt = data?.expiresAt;
+    this.serverNow = data?.serverNow;
+  }
+}
+
+export interface TableSessionValidationResponse {
   valid: boolean;
   error?: string;
   table?: { number: string; code: string; capacity: number; status: string };
+  hasActiveSession?: boolean;
+  hasActiveOrder?: boolean;
+  holderName?: string | null;
+  isSessionAuthorized?: boolean;
+  expiresAt?: string | null;
+  serverNow?: string;
   activeOrder?: BackendOrderDTO | null;
   sessionToken?: string | null;
-}> {
+}
+
+export async function validateQrTableSession(
+  tableParam: string,
+  qrToken: string,
+  sessionToken?: string | null
+): Promise<TableSessionValidationResponse> {
   const params = new URLSearchParams({
     table: tableParam,
     token: qrToken,
   });
-  const res = await fetch(`${API_BASE}/api/public/session?${params.toString()}`);
+  if (sessionToken) {
+    params.set('sessionToken', sessionToken);
+  }
+  const res = await fetch(`${API_BASE}/api/public/session?${params.toString()}`, {
+    cache: 'no-store',
+  });
   const data = await res.json();
   if (!res.ok) {
     return { valid: false, error: data.error || 'QR Code meja tidak valid.' };
+  }
+  return data;
+}
+
+export async function claimTableSession(payload: {
+  tableNumber: string;
+  qrToken: string;
+  customerName: string;
+  customerPhone: string;
+}): Promise<{
+  sessionToken: string;
+  holderName: string;
+  hasActiveOrder: boolean;
+  expiresAt: string | null;
+  serverNow: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/public/session/claim`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new QrApiError(
+      data.error || 'Gagal menyimpan data pemesan.',
+      res.status,
+      data
+    );
+  }
+  return data;
+}
+
+export async function joinTableSession(payload: {
+  tableNumber: string;
+  qrToken: string;
+}): Promise<{
+  sessionToken: string;
+  holderName: string;
+  hasActiveOrder: boolean;
+  expiresAt: string | null;
+  serverNow: string;
+  activeOrder?: BackendOrderDTO | null;
+}> {
+  const res = await fetch(`${API_BASE}/api/public/session/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new QrApiError(
+      data.error || 'Gagal bergabung ke sesi meja.',
+      res.status,
+      data
+    );
   }
   return data;
 }
@@ -239,8 +338,8 @@ export async function submitQrOrder(payload: {
   qrToken: string;
   sessionToken?: string | null;
   targetOrderId?: string;
-  customerName: string;
-  customerPhone: string;
+  customerName?: string;
+  customerPhone?: string;
   items: CartItem[];
 }): Promise<{
   order: BackendOrderDTO;
@@ -255,8 +354,8 @@ export async function submitQrOrder(payload: {
       qrToken: payload.qrToken,
       sessionToken: payload.sessionToken || undefined,
       targetOrderId: payload.targetOrderId,
-      customerName: payload.customerName,
-      customerPhone: payload.customerPhone,
+      customerName: payload.customerName || undefined,
+      customerPhone: payload.customerPhone || undefined,
       items: payload.items.map((ci) => ({
         menuId: ci.item.id,
         quantity: ci.quantity,
@@ -267,7 +366,11 @@ export async function submitQrOrder(payload: {
 
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || 'Gagal mengirim pesanan ke server.');
+    throw new QrApiError(
+      data.error || 'Gagal mengirim pesanan ke server.',
+      res.status,
+      data
+    );
   }
   return data;
 }

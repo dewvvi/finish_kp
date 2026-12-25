@@ -12,6 +12,19 @@ import {
 } from '../services/orderService.js';
 import { sseHub } from '../realtime/sse.js';
 import { normalizeTableNumber } from '../utils/crypto.js';
+import {
+  claimTableSession,
+  getTableSessionSnapshot,
+  joinTableSession,
+  TableSessionConflictError,
+} from '../services/tableSessionService.js';
+import type { Order } from '../types/pos.js';
+
+function sanitizePublicOrder(order: Order): Order {
+  const safeOrder = { ...order };
+  delete (safeOrder as { customerPhone?: string }).customerPhone;
+  return safeOrder;
+}
 
 export const publicRouter = Router();
 
@@ -29,6 +42,7 @@ publicRouter.get('/public/session', async (req, res, next) => {
       req.query.table || req.query.meja || req.query.t || ''
     ).trim();
     const tokenParam = String(req.query.token || '').trim();
+    const sessionTokenParam = String(req.query.sessionToken || '').trim();
 
     const validation = await validateTableQrAccess(tableParam, tokenParam);
     if (!validation.valid || !validation.table) {
@@ -39,7 +53,16 @@ publicRouter.get('/public/session', async (req, res, next) => {
       return;
     }
 
-    const active = await getActiveOrderForTable(validation.table.id!);
+    const snapshot = await getTableSessionSnapshot({
+      tableId: validation.table.id!,
+      tableNumber: validation.table.number,
+      sessionToken: sessionTokenParam,
+    });
+
+    const active =
+      snapshot.hasActiveOrder && snapshot.isSessionAuthorized
+        ? await getActiveOrderForTable(validation.table.id!)
+        : null;
 
     res.json({
       valid: true,
@@ -49,10 +72,124 @@ publicRouter.get('/public/session', async (req, res, next) => {
         capacity: validation.table.capacity,
         status: validation.table.status,
       },
-      activeOrder: active?.order ?? null,
-      sessionToken: active?.sessionToken ?? null,
+      hasActiveSession: snapshot.hasActiveSession,
+      hasActiveOrder: snapshot.hasActiveOrder,
+      holderName: snapshot.holderName,
+      isSessionAuthorized: snapshot.isSessionAuthorized,
+      expiresAt: snapshot.expiresAt,
+      serverNow: snapshot.serverNow,
+      activeOrder: active?.order ? sanitizePublicOrder(active.order) : null,
+      sessionToken:
+        snapshot.isSessionAuthorized && sessionTokenParam
+          ? sessionTokenParam
+          : null,
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Mengklaim sesi meja pertama (atomic lock 30 menit).
+ * Jika sudah ada sesi/pesanan lain terlebih dahulu, balas 409 SESSION_EXISTS (tanpa no. telp).
+ */
+publicRouter.post('/public/session/claim', async (req, res, next) => {
+  try {
+    const { tableNumber, tableCode, qrToken, customerName, customerPhone } =
+      req.body as {
+        tableNumber?: string;
+        tableCode?: string;
+        qrToken?: string;
+        customerName?: string;
+        customerPhone?: string;
+      };
+
+    const identifier = (tableCode || tableNumber || '').trim();
+    const token = (qrToken || '').trim();
+
+    const validation = await validateTableQrAccess(identifier, token);
+    if (!validation.valid || !validation.table) {
+      res.status(403).json({
+        error: validation.reason || 'QR Code meja tidak valid.',
+      });
+      return;
+    }
+
+    const claimed = await claimTableSession({
+      tableId: validation.table.id!,
+      tableNumber: validation.table.number,
+      customerName,
+      customerPhone,
+    });
+
+    res.status(201).json(claimed);
+  } catch (err) {
+    if (err instanceof TableSessionConflictError) {
+      res.status(err.statusCode).json({
+        code: err.code,
+        error: err.message,
+        holderName: err.holderName,
+        hasActiveOrder: err.hasActiveOrder,
+        expiresAt: err.expiresAt,
+        serverNow: err.serverNow,
+      });
+      return;
+    }
+    next(err);
+  }
+});
+
+/**
+ * Bergabung ke sesi meja aktif yang sudah ada (tanpa mengembalikan no. telp pemesan pertama).
+ */
+publicRouter.post('/public/session/join', async (req, res, next) => {
+  try {
+    const { tableNumber, tableCode, qrToken } = req.body as {
+      tableNumber?: string;
+      tableCode?: string;
+      qrToken?: string;
+    };
+
+    const identifier = (tableCode || tableNumber || '').trim();
+    const token = (qrToken || '').trim();
+
+    const validation = await validateTableQrAccess(identifier, token);
+    if (!validation.valid || !validation.table) {
+      res.status(403).json({
+        error: validation.reason || 'QR Code meja tidak valid.',
+      });
+      return;
+    }
+
+    const joined = await joinTableSession({
+      tableId: validation.table.id!,
+      tableNumber: validation.table.number,
+    });
+
+    const active = joined.hasActiveOrder
+      ? await getActiveOrderForTable(validation.table.id!)
+      : null;
+
+    res.json({
+      sessionToken: joined.sessionToken,
+      holderName: joined.holderName,
+      hasActiveOrder: joined.hasActiveOrder,
+      expiresAt: joined.expiresAt,
+      serverNow: joined.serverNow,
+      activeOrder: active?.order ? sanitizePublicOrder(active.order) : null,
+    });
+  } catch (err) {
+    if (err instanceof TableSessionConflictError) {
+      res.status(err.statusCode).json({
+        code: err.code,
+        error: err.message,
+        holderName: err.holderName,
+        hasActiveOrder: err.hasActiveOrder,
+        expiresAt: err.expiresAt,
+        serverNow: err.serverNow,
+      });
+      return;
+    }
     next(err);
   }
 });
@@ -127,12 +264,23 @@ publicRouter.post('/public/orders', async (req, res, next) => {
     }
 
     res.status(result.isNewOrder ? 201 : 200).json({
-      order: result.order,
+      order: sanitizePublicOrder(result.order),
       table: result.table,
       sessionToken: result.sessionToken,
       isNewOrder: result.isNewOrder,
     });
   } catch (err) {
+    if (err instanceof TableSessionConflictError) {
+      res.status(err.statusCode).json({
+        code: err.code,
+        error: err.message,
+        holderName: err.holderName,
+        hasActiveOrder: err.hasActiveOrder,
+        expiresAt: err.expiresAt,
+        serverNow: err.serverNow,
+      });
+      return;
+    }
     next(err);
   }
 });
@@ -156,7 +304,7 @@ publicRouter.get('/public/orders/:orderId', async (req, res, next) => {
       return;
     }
 
-    res.json({ order });
+    res.json({ order: sanitizePublicOrder(order) });
   } catch (err) {
     next(err);
   }

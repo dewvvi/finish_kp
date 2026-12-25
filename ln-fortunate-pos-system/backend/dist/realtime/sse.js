@@ -45,7 +45,18 @@ class SSEHub {
                 if (event.type === 'order:created' ||
                     event.type === 'order:updated') {
                     if (event.payload.order.tableNumber === client.tableNumber) {
-                        this.sendToClient(client, event);
+                        const safeOrder = { ...event.payload.order };
+                        delete safeOrder.customerPhone;
+                        const safeEvent = event.type === 'order:created'
+                            ? {
+                                type: 'order:created',
+                                payload: { ...event.payload, order: safeOrder },
+                            }
+                            : {
+                                type: 'order:updated',
+                                payload: { ...event.payload, order: safeOrder },
+                            };
+                        this.sendToClient(client, safeEvent);
                     }
                 }
                 else if (event.type === 'table:updated') {

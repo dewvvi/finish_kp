@@ -4,7 +4,6 @@ import {
   Award,
   Calendar,
   ChevronDown,
-  ChevronRight,
   Download,
   Printer,
   ReceiptText,
@@ -14,18 +13,22 @@ import { apiFetch } from '../services/api';
 import { formatRupiah } from '../utils/format';
 import { exportSalesReportToExcel } from '../utils/exportSalesReportExcel';
 
-interface TableMenuBreakdownItem {
-  menuName: string;
-  quantity: number;
-  revenue: number;
-}
-
 interface TableSalesReportRow {
   tableNumber: string;
   tableCode: string;
   orderCount: number;
   revenue: number;
-  menuBreakdown: TableMenuBreakdownItem[];
+}
+
+interface OrderDetailReportRow {
+  orderId: string;
+  orderNumber: string;
+  orderDate: string;
+  tableNumber: string;
+  customerName: string;
+  menuSummary: string;
+  totalQty: number;
+  totalAmount: number;
 }
 
 interface TopMenuReportRow {
@@ -48,6 +51,7 @@ interface SalesReportResponse {
     totalRevenue: number;
   };
   byTable: TableSalesReportRow[];
+  orderDetails: OrderDetailReportRow[];
   topMenus: TopMenuReportRow[];
 }
 
@@ -144,7 +148,6 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
   const [report, setReport] = useState<SalesReportResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
   const [showEmptyTables, setShowEmptyTables] = useState<boolean>(false);
 
   const fetchReport = useCallback(
@@ -163,7 +166,6 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
           token
         );
         setReport(data);
-        setExpandedTables({});
       } catch (err) {
         setErrorMsg(
           err instanceof Error ? err.message : 'Gagal memuat laporan penjualan.'
@@ -246,13 +248,6 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
     setEndDate(wib.yearEnd);
   };
 
-  const toggleExpandTable = (tableNumber: string) => {
-    setExpandedTables((prev) => ({
-      ...prev,
-      [tableNumber]: !prev[tableNumber],
-    }));
-  };
-
   const emptyTablesCount = useMemo(() => {
     if (!report) return 0;
     return report.byTable.filter((row) => row.orderCount === 0).length;
@@ -267,6 +262,11 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
   const soldMenus = useMemo(() => {
     if (!report) return [];
     return report.topMenus.filter((menu) => menu.totalQty > 0);
+  }, [report]);
+
+  const orderDetails = useMemo(() => {
+    if (!report) return [];
+    return report.orderDetails ?? [];
   }, [report]);
 
   const activePeriodLabel =
@@ -517,10 +517,6 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                         <span>Tampilkan meja tanpa transaksi</span>
                       </button>
                     )}
-
-                    <span className="text-[11px] text-[#7D6652] hidden sm:inline">
-                      Klik baris meja untuk rincian menu
-                    </span>
                   </div>
                 )}
               </div>
@@ -555,89 +551,40 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                     <tbody className="divide-y divide-[#F2E9DD] text-sm print:text-xs print:divide-[#E5D9CA]">
                       {displayedTables.map((row) => {
                         const hasOrders = row.orderCount > 0;
-                        const isExpanded = Boolean(expandedTables[row.tableNumber]);
 
                         return (
-                          <React.Fragment key={row.tableNumber}>
-                            <tr
-                              onClick={() =>
-                                hasOrders && toggleExpandTable(row.tableNumber)
-                              }
-                              className={`transition break-inside-avoid ${hasOrders
-                                ? 'hover:bg-[#FAF4EC] cursor-pointer'
-                                : 'bg-[#FCF9F5]/60 text-[#9C8B7A]'
+                          <tr
+                            key={row.tableNumber}
+                            className={`transition break-inside-avoid ${hasOrders
+                              ? 'hover:bg-[#FAF4EC]'
+                              : 'bg-[#FCF9F5]/60 text-[#9C8B7A]'
+                              }`}
+                          >
+                            <td
+                              className={`py-3.5 px-6 font-code text-xs font-bold print:px-4 print:py-2 ${hasOrders ? 'text-[#6B4226]' : 'text-[#A69686]'
                                 }`}
                             >
-                              <td
-                                className={`py-3.5 px-6 font-code text-xs font-bold print:px-4 print:py-2 ${hasOrders ? 'text-[#6B4226]' : 'text-[#A69686]'
-                                  }`}
-                              >
-                                {row.tableCode}
-                              </td>
-                              <td
-                                className={`py-3.5 px-4 font-bold print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#8C7A68]'
-                                  }`}
-                              >
-                                <div className="inline-flex items-center gap-1.5">
-                                  {hasOrders ? (
-                                    isExpanded ? (
-                                      <ChevronDown className="w-4 h-4 text-[#6B4226] no-print" />
-                                    ) : (
-                                      <ChevronRight className="w-4 h-4 text-[#8C7A68] no-print" />
-                                    )
-                                  ) : (
-                                    <span className="w-4 inline-block no-print" />
-                                  )}
-                                  <span>Meja {row.tableNumber}</span>
-                                </div>
-                              </td>
-                              <td
-                                className={`py-3.5 px-4 text-right tabular-nums font-semibold print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#9C8B7A]'
-                                  }`}
-                              >
-                                {row.orderCount} pesanan
-                              </td>
-                              <td
-                                className={`py-3.5 px-6 text-right tabular-nums font-extrabold print:px-4 print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#9C8B7A]'
-                                  }`}
-                              >
-                                {formatRupiah(row.revenue)}
-                              </td>
-                            </tr>
-
-                            {/* Expandable Breakdown Menu per Meja */}
-                            {hasOrders && isExpanded && (
-                              <tr className="bg-[#FBF7F1] break-inside-avoid">
-                                <td colSpan={4} className="px-6 py-3.5 print:px-4 print:py-2">
-                                  <div className="rounded-xl border border-[#E7DAC8] bg-white p-3.5 print:rounded-md print:p-2.5">
-                                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#6B4226] mb-2">
-                                      Rincian Menu Dipesan di Meja {row.tableNumber}
-                                    </div>
-                                    <div className="divide-y divide-[#F3ECE1] text-xs">
-                                      {row.menuBreakdown.map((item, idx) => (
-                                        <div
-                                          key={`${row.tableNumber}-${idx}`}
-                                          className="py-1.5 flex items-center justify-between gap-4"
-                                        >
-                                          <span className="font-semibold text-[#2D1B0E]">
-                                            {item.menuName}
-                                          </span>
-                                          <div className="flex items-center gap-6 shrink-0 tabular-nums">
-                                            <span className="text-[#7D6652] font-medium">
-                                              {item.quantity} porsi
-                                            </span>
-                                            <span className="font-bold text-[#2D1B0E] min-w-[90px] text-right">
-                                              {formatRupiah(item.revenue)}
-                                            </span>
-                                          </div>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
-                          </React.Fragment>
+                              {row.tableCode}
+                            </td>
+                            <td
+                              className={`py-3.5 px-4 font-bold print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#8C7A68]'
+                                }`}
+                            >
+                              Meja {row.tableNumber}
+                            </td>
+                            <td
+                              className={`py-3.5 px-4 text-right tabular-nums font-semibold print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#9C8B7A]'
+                                }`}
+                            >
+                              {row.orderCount} pesanan
+                            </td>
+                            <td
+                              className={`py-3.5 px-6 text-right tabular-nums font-extrabold print:px-4 print:py-2 ${hasOrders ? 'text-[#2D1B0E]' : 'text-[#9C8B7A]'
+                                }`}
+                            >
+                              {formatRupiah(row.revenue)}
+                            </td>
+                          </tr>
                         );
                       })}
                     </tbody>
@@ -662,13 +609,113 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
               )}
             </div>
 
-            {/* TABEL 2: RINGKASAN MENU TERJUAL */}
+            {/* TABEL 2: DETAIL PESANAN */}
+            <div className="rounded-2xl border border-[#EAE0D3] bg-white shadow-[0_3px_12px_rgba(45,27,14,0.04)] overflow-hidden print:rounded-lg print:border-[#D6C7B6] print:shadow-none">
+              <div className="px-6 py-4 border-b border-[#EFE5D7] flex flex-wrap items-center justify-between gap-2 bg-[#FCF8F3] print:px-4 print:py-2.5 print:border-[#D6C7B6]">
+                <div className="flex items-center gap-2.5">
+                  <ReceiptText className="w-4 h-4 text-[#6B4226] no-print" />
+                  <h2 className="text-base font-extrabold text-[#2D1B0E] print:text-sm">
+                    2. Detail Pesanan
+                  </h2>
+                </div>
+                {orderDetails.length > 0 && (
+                  <span className="text-xs font-semibold text-[#7D6652] tabular-nums">
+                    {orderDetails.length} Pesanan Selesai
+                  </span>
+                )}
+              </div>
+
+              {orderDetails.length === 0 ? (
+                <div className="py-14 px-6 flex flex-col items-center justify-center text-center print:py-8">
+                  <div className="w-12 h-12 rounded-full bg-[#F7EFE4] border border-[#E9DEC9] flex items-center justify-center text-[#8C7A68] mb-3 no-print">
+                    <ReceiptText className="w-5 h-5" />
+                  </div>
+                  <h3 className="text-sm font-extrabold text-[#2D1B0E]">
+                    Belum Ada Detail Pesanan
+                  </h3>
+                  <p className="mt-1 text-xs text-[#7D6652] max-w-sm">
+                    Belum ada pesanan selesai pada periode tanggal yang dipilih.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto print:overflow-visible">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#EDE3D6] bg-[#FAF5EE] text-[11px] font-bold uppercase tracking-wider text-[#7D6652] print:border-[#D6C7B6]">
+                        <th className="py-3 px-6 whitespace-nowrap print:px-4 print:py-2">
+                          No. Pesanan
+                        </th>
+                        <th className="py-3 px-4 whitespace-nowrap print:py-2">
+                          Tanggal
+                        </th>
+                        <th className="py-3 px-4 whitespace-nowrap print:py-2">
+                          Meja
+                        </th>
+                        <th className="py-3 px-4 whitespace-nowrap print:py-2">
+                          Nama Pemesan
+                        </th>
+                        <th className="py-3 px-4 print:py-2">
+                          Menu Dipesan
+                        </th>
+                        <th className="py-3 px-6 text-right whitespace-nowrap print:px-4 print:py-2">
+                          Total
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F2E9DD] text-sm print:text-xs print:divide-[#E5D9CA]">
+                      {orderDetails.map((ord) => (
+                        <tr
+                          key={ord.orderId}
+                          className="hover:bg-[#FAF4EC] transition break-inside-avoid align-top"
+                        >
+                          <td className="py-3.5 px-6 font-code text-xs font-bold text-[#6B4226] whitespace-nowrap print:px-4 print:py-2">
+                            {ord.orderNumber}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs text-[#5C4634] whitespace-nowrap print:py-2">
+                            {formatReadableDate(ord.orderDate)}
+                          </td>
+                          <td className="py-3.5 px-4 font-bold text-[#2D1B0E] whitespace-nowrap print:py-2">
+                            Meja {ord.tableNumber}
+                          </td>
+                          <td className="py-3.5 px-4 font-semibold text-[#2D1B0E] print:py-2">
+                            {ord.customerName}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs text-[#4A3220] leading-relaxed min-w-[220px] max-w-sm print:min-w-0 print:py-2">
+                            {ord.menuSummary}
+                          </td>
+                          <td className="py-3.5 px-6 text-right tabular-nums font-extrabold text-[#2D1B0E] whitespace-nowrap print:px-4 print:py-2">
+                            {formatRupiah(ord.totalAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-[#DFD0BC] bg-[#F6EDE0] text-sm font-extrabold text-[#2D1B0E] print:text-xs print:border-[#2D1B0E]">
+                        <td
+                          colSpan={5}
+                          className="py-4 px-6 uppercase tracking-wide text-xs print:px-4 print:py-2.5"
+                        >
+                          Total Keseluruhan ({orderDetails.length} Pesanan)
+                        </td>
+                        <td className="py-4 px-6 text-right tabular-nums text-base text-[#16793E] whitespace-nowrap print:px-4 print:py-2.5 print:text-sm print:text-[#2D1B0E]">
+                          {formatRupiah(
+                            orderDetails.reduce((sum, ord) => sum + ord.totalAmount, 0)
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* TABEL 3: RINGKASAN MENU TERJUAL */}
             <div className="rounded-2xl border border-[#EAE0D3] bg-white shadow-[0_3px_12px_rgba(45,27,14,0.04)] overflow-hidden print:rounded-lg print:border-[#D6C7B6] print:shadow-none">
               <div className="px-6 py-4 border-b border-[#EFE5D7] flex flex-wrap items-center justify-between gap-2 bg-[#FCF8F3] print:px-4 print:py-2.5 print:border-[#D6C7B6]">
                 <div className="flex items-center gap-2.5">
                   <UtensilsCrossed className="w-4 h-4 text-[#6B4226] no-print" />
                   <h2 className="text-base font-extrabold text-[#2D1B0E] print:text-sm">
-                    2. Ringkasan Menu Terjual (Urut Terbanyak Dipesan)
+                    3. Menu Terlaris
                   </h2>
                 </div>
                 {soldMenus.length > 0 && (

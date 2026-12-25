@@ -10,6 +10,7 @@ import type {
 import { formatWibTime } from '../utils/crypto.js';
 import { getOrderById } from './orderService.js';
 import { mapTableRowToDto } from './tableService.js';
+import { clearTableSession } from './tableSessionService.js';
 
 /**
  * Menyiapkan sesi pembayaran QRIS untuk suatu nota aktif.
@@ -184,6 +185,7 @@ export async function confirmOrderPayment(params: {
        RETURNING *`,
       [orderRow.table_id, orderRow.id]
     );
+    await clearTableSession(client, orderRow.table_id);
 
     const hydratedOrder = await getOrderById(orderRow.id);
     if (!hydratedOrder) {

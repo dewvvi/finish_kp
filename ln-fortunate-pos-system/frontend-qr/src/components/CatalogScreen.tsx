@@ -8,6 +8,7 @@ import { Search, Plus, Minus, ShoppingBag, ArrowRight, X, Sparkles, ReceiptText 
 
 interface CatalogScreenProps {
   tableNumber: string;
+  customerName?: string | null;
   menuItems: MenuItem[];
   categories: DynamicCategoryItem[];
   cart: CartItem[];
@@ -21,6 +22,7 @@ interface CatalogScreenProps {
 
 export const CatalogScreen: React.FC<CatalogScreenProps> = ({
   tableNumber,
+  customerName,
   menuItems,
   categories,
   cart,
@@ -199,7 +201,9 @@ export const CatalogScreen: React.FC<CatalogScreenProps> = ({
                   <span>Lihat Nota</span>
                 </button>
               )}
-              <TableBadge tableNumber={tableNumber} />
+              <TableBadge tableNumber={tableNumber} customerName={customerName} />
+              
+              
             </div>
           </div>
 
