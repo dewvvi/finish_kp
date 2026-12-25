@@ -7,7 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Order, TableInfo } from '../types/pos';
-import { formatRupiah } from '../utils/format';
+import { formatOrderDateTimeWib, formatRupiah } from '../utils/format';
 import { BrandLogoMark } from './BrandMark';
 
 interface AddTableModalProps {
@@ -109,8 +109,8 @@ export const AddTableModal: React.FC<AddTableModalProps> = ({
                   type="button"
                   onClick={() => setFloor(option)}
                   className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold transition cursor-pointer ${floor === option
-                      ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
-                      : 'border-[#DFD2C3] bg-[#FCF9F4] text-[#3D2514] hover:bg-[#F5EDE2]'
+                    ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
+                    : 'border-[#DFD2C3] bg-[#FCF9F4] text-[#3D2514] hover:bg-[#F5EDE2]'
                     }`}
                 >
                   Lantai {option}
@@ -269,8 +269,8 @@ export const EditTableModal: React.FC<EditTableModalProps> = ({
                   type="button"
                   onClick={() => setFloor(option)}
                   className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold transition cursor-pointer ${floor === option
-                      ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
-                      : 'border-[#DFD2C3] bg-[#FCF9F4] text-[#3D2514] hover:bg-[#F5EDE2]'
+                    ? 'border-[#6B4226] bg-[#6B4226] text-white shadow-xs'
+                    : 'border-[#DFD2C3] bg-[#FCF9F4] text-[#3D2514] hover:bg-[#F5EDE2]'
                     }`}
                 >
                   Lantai {option}
@@ -351,6 +351,7 @@ function aggregateReceiptItems(items: Order['items']): ReceiptLineItem[] {
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({ order, onClose }) => {
   if (!order) return null;
   const receiptItems = aggregateReceiptItems(order.items);
+  const customerName = order.customerName?.trim();
 
   return (
     <div
@@ -386,17 +387,27 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ order, onClose }) =>
           <div className="my-3 border-t border-dashed border-[#D6C7B6]" />
 
           <div className="space-y-1 text-xs">
-            <div className="flex justify-between">
-              <span className="text-[#7D6652]">No. Order</span>
-              <span className="font-bold font-code">{order.id}</span>
+            <div className="flex justify-between gap-3">
+              <span className="text-[#7D6652]">No. Pesanan</span>
+              <span className="font-bold font-code tabular-nums">
+                {order.orderNumber || order.id}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-[#7D6652]">Meja</span>
               <span className="font-bold tabular-nums">Meja {order.tableNumber}</span>
             </div>
+            {customerName && (
+              <div className="flex justify-between gap-3">
+                <span className="text-[#7D6652] shrink-0">Pemesan</span>
+                <span className="font-bold text-right break-words">{customerName}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-[#7D6652]">Waktu</span>
-              <span className="tabular-nums">{order.createdAtLabel}</span>
+              <span className="tabular-nums text-right">
+                {formatOrderDateTimeWib(order.createdAtIso, order.createdAtLabel)}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-[#7D6652]">Status</span>
@@ -663,16 +674,11 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-3 no-print">
-          <div>
-            <h2 className="text-sm font-extrabold text-[#2D1B0E]">
-              {orders.length > 1
-                ? `Cetak Pesanan (${orders.length} Meja)`
-                : `Cetak Pesanan — Meja ${orders[0].tableNumber}`}
-            </h2>
-            <p className="text-[11px] text-[#7D6652]">
-              Slip pesanan dapur / barista (dilengkapi kotak checklist &amp; catatan per menu)
-            </p>
-          </div>
+          <h2 className="text-sm font-extrabold text-[#2D1B0E]">
+            {orders.length > 1
+              ? `Pratinjau Slip Dapur (${orders.length} Meja)`
+              : 'Pratinjau Slip Dapur'}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -705,32 +711,41 @@ export const OrderTicketModal: React.FC<OrderTicketModalProps> = ({
         <div className="max-h-[60vh] overflow-y-auto space-y-4 pr-1 print:max-h-none print:overflow-visible">
           {ticketEntries.map(({ order, maxBatch, itemsToPrint, isAdditionalBatch }) => {
             const totalQty = itemsToPrint.reduce((sum, i) => sum + i.quantity, 0);
+            const customerName = order.customerName?.trim();
 
             return (
               <div
                 key={order.id}
                 className="rounded-2xl border border-dashed border-[#D6C7B6] bg-[#FFFDF9] p-5 text-[#2D1B0E] break-inside-avoid"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
                     <div className="text-[10px] font-bold tracking-[0.12em] text-[#7D6652] uppercase">
                       Fortunate Coffee • Dapur
                     </div>
                     <div className="text-lg font-extrabold text-[#2D1B0E]">
                       Meja {order.tableNumber}
                     </div>
+                    {customerName && (
+                      <div className="mt-0.5 text-xs font-bold text-[#5C381E] break-words">
+                        Pemesan: {customerName}
+                      </div>
+                    )}
                     {isAdditionalBatch && (
                       <span className="mt-1 inline-block rounded-md bg-[#FBE0AD] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[#5C3A05]">
                         + Pesanan Tambahan (Batch #{maxBatch})
                       </span>
                     )}
                   </div>
-                  <div className="text-right">
-                    <div className="text-xs font-bold font-code text-[#2D1B0E]">
-                      {order.id}
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] font-bold tracking-[0.12em] text-[#7D6652] uppercase">
+                      No. Pesanan
                     </div>
-                    <div className="text-[11px] text-[#7D6652] tabular-nums">
-                      {order.createdAtLabel}
+                    <div className="text-lg font-extrabold font-code text-[#2D1B0E] tabular-nums">
+                      {order.orderNumber || order.id}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#7D6652] tabular-nums whitespace-nowrap">
+                      {formatOrderDateTimeWib(order.createdAtIso, order.createdAtLabel)}
                     </div>
                   </div>
                 </div>

@@ -27,6 +27,7 @@ export function mapTableRowToDto(row) {
         capacity: row.capacity,
         status: normalizedStatus,
         activeOrderId: row.active_order_id ?? undefined,
+        activeOrderNumber: row.active_order_number ?? undefined,
         cleaningSince: row.cleaning_since ?? undefined,
         isActive: row.is_active,
         qrToken: row.qr_token,
@@ -34,13 +35,20 @@ export function mapTableRowToDto(row) {
     };
 }
 export async function listAllTables() {
-    const { rows } = await pool.query(`SELECT * FROM tables ORDER BY table_number ASC`);
+    const { rows } = await pool.query(`SELECT t.*, o.order_number AS active_order_number
+   FROM tables t
+   LEFT JOIN orders o ON o.id = t.active_order_id
+   ORDER BY t.table_number ASC`);
     return rows.map(mapTableRowToDto);
 }
 export async function getTableByNumberOrCode(rawIdentifier) {
     const normalizedNum = normalizeTableNumber(rawIdentifier);
     const code = toTableCode(normalizedNum);
-    const { rows } = await pool.query(`SELECT * FROM tables WHERE table_number = $1 OR table_code = $2 LIMIT 1`, [normalizedNum, code]);
+    const { rows } = await pool.query(`SELECT t.*, o.order_number AS active_order_number
+   FROM tables t
+   LEFT JOIN orders o ON o.id = t.active_order_id
+   WHERE t.table_number = $1 OR t.table_code = $2
+   LIMIT 1`, [normalizedNum, code]);
     return rows[0] ?? null;
 }
 export async function validateTableQrAccess(rawTableIdentifier, qrToken) {

@@ -88,3 +88,14 @@ export function formatWibDateStamp(date = new Date()) {
     const dd = parts.find((p) => p.type === 'day')?.value ?? '01';
     return `${yy}${mm}${dd}`;
 }
+export function formatWibYear(date = new Date()) {
+    const yearStr = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Jakarta',
+        year: 'numeric',
+    }).format(date);
+    return Number(yearStr);
+}
+export function formatOrderNumber(seq) {
+    const safeSeq = Math.max(1, Math.floor(seq));
+    return String(safeSeq).padStart(5, '0');
+}

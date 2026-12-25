@@ -1,8 +1,10 @@
 import { pool, withTransaction } from '../db/pool.js';
 import type { Order, OrderItem, TableInfo } from '../types/pos.js';
 import {
+  formatOrderNumber,
   formatWibDateStamp,
   formatWibTime,
+  formatWibYear,
   generateSecureToken,
   normalizeTableNumber,
   timingSafeEqualString,
@@ -13,6 +15,9 @@ import { mapTableRowToDto } from './tableService.js';
 interface OrderRow {
   id: string;
   order_seq: string;
+  order_year: number | null;
+  order_year_seq: number | null;
+  order_number: string | null;
   table_id: string;
   table_number: string;
   session_token: string;
@@ -102,6 +107,9 @@ function hydrateOrder(row: OrderRow, itemRows: OrderItemRow[]): Order {
 
   return {
     id: row.id,
+    orderYear: row.order_year ?? undefined,
+    orderYearSeq: row.order_year_seq ?? undefined,
+    orderNumber: row.order_number || row.id,
     tableNumber: row.table_number,
     tableCode: toTableCode(row.table_number),
     customerName: row.customer_name ?? undefined,
@@ -591,6 +599,20 @@ export async function submitCustomerOrder(params: {
           { statusCode: 400 }
         );
       }
+
+      const orderYear = formatWibYear(now);
+      const counterRes = await client.query<{ last_seq: number }>(
+        `INSERT INTO order_counters (order_year, last_seq, updated_at)
+         VALUES ($1, 1, NOW())
+         ON CONFLICT (order_year) DO UPDATE
+         SET last_seq = order_counters.last_seq + 1,
+             updated_at = NOW()
+         RETURNING last_seq`,
+        [orderYear]
+      );
+      const orderYearSeq = Number(counterRes.rows[0]?.last_seq || 1);
+      const orderNumber = formatOrderNumber(orderYearSeq);
+
       const dateStamp = formatWibDateStamp(now);
       const seqRes = await client.query<{ nextval: string }>(
         `SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`
@@ -605,12 +627,15 @@ export async function submitCustomerOrder(params: {
 
       const insertedOrderRes = await client.query<OrderRow>(
         `INSERT INTO orders
-     (id, table_id, table_number, session_token, customer_name, customer_phone, status, note,
+     (id, order_year, order_year_seq, order_number, table_id, table_number, session_token, customer_name, customer_phone, status, note,
       subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
-    VALUES ($1, $2, $3, $4, $5, $6, 'Diproses', $7, $8, 0, $8, 1, FALSE, $9)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Diproses', $10, $11, 0, $11, 1, FALSE, $12)
     RETURNING *`,
         [
           newOrderId,
+          orderYear,
+          orderYearSeq,
+          orderNumber,
           tableRow.id,
           tableRow.table_number,
           sessionToken,
@@ -661,7 +686,13 @@ export async function submitCustomerOrder(params: {
 
     return {
       order: hydrateOrder(orderRow, allItemRows),
-      table: mapTableRowToDto(updatedTableRes.rows[0]),
+      table: mapTableRowToDto({
+        ...updatedTableRes.rows[0],
+        active_order_number:
+          updatedTableRes.rows[0].active_order_id === orderRow.id
+            ? orderRow.order_number
+            : null,
+      }),
       sessionToken: orderRow.session_token,
       isNewOrder,
     };
@@ -874,6 +905,20 @@ export async function createCashierOrder(params: {
           { statusCode: 400 }
         );
       }
+
+      const orderYear = formatWibYear(now);
+      const counterRes = await client.query<{ last_seq: number }>(
+        `INSERT INTO order_counters (order_year, last_seq, updated_at)
+         VALUES ($1, 1, NOW())
+         ON CONFLICT (order_year) DO UPDATE
+         SET last_seq = order_counters.last_seq + 1,
+             updated_at = NOW()
+         RETURNING last_seq`,
+        [orderYear]
+      );
+      const orderYearSeq = Number(counterRes.rows[0]?.last_seq || 1);
+      const orderNumber = formatOrderNumber(orderYearSeq);
+
       const dateStamp = formatWibDateStamp(now);
       const seqRes = await client.query<{ nextval: string }>(
         `SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`
@@ -888,12 +933,15 @@ export async function createCashierOrder(params: {
 
       const insertedOrderRes = await client.query<OrderRow>(
         `INSERT INTO orders
-     (id, table_id, table_number, session_token, customer_name, customer_phone, status, note,
+     (id, order_year, order_year_seq, order_number, table_id, table_number, session_token, customer_name, customer_phone, status, note,
       subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
-    VALUES ($1, $2, $3, $4, $5, $6, 'Diproses', $7, $8, 0, $8, 1, FALSE, $9)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Diproses', $10, $11, 0, $11, 1, FALSE, $12)
     RETURNING *`,
         [
           newOrderId,
+          orderYear,
+          orderYearSeq,
+          orderNumber,
           tableRow.id,
           tableRow.table_number,
           sessionToken,
@@ -978,18 +1026,27 @@ export async function modifyOrderItems(params: {
       );
     }
 
-    let hasNewAdditions = false;
-    let hasOrderModifications = false;
+    let hasPrintedItemChanges = false;
+    let nextBatchCount = orderRow.batch_count;
+    let batchIncremented = false;
+
+    const ensureNextBatchForAddition = () => {
+      if (orderRow.is_printed && !batchIncremented && !hasPrintedItemChanges) {
+        nextBatchCount = orderRow.batch_count + 1;
+        batchIncremented = true;
+      }
+    };
 
     // 1. Hapus item yang dipilih kasir
     if (Array.isArray(params.removeItemIds) && params.removeItemIds.length > 0) {
-      const delRes = await client.query(
+      const delRes = await client.query<{ is_printed: boolean }>(
         `DELETE FROM order_items
-         WHERE order_id = $1 AND id::text = ANY($2::text[])`,
+         WHERE order_id = $1 AND id::text = ANY($2::text[])
+         RETURNING is_printed`,
         [orderRow.id, params.removeItemIds]
       );
-      if ((delRes.rowCount ?? 0) > 0) {
-        hasOrderModifications = true;
+      if (delRes.rows.some((r) => Boolean(r.is_printed))) {
+        hasPrintedItemChanges = true;
       }
     }
 
@@ -1003,16 +1060,28 @@ export async function modifyOrderItems(params: {
         if (!targetItemId) continue;
 
         if (qty <= 0) {
-          const delRes = await client.query(
-            `DELETE FROM order_items WHERE order_id = $1 AND id::text = $2::text`,
+          const delRes = await client.query<{ is_printed: boolean }>(
+            `DELETE FROM order_items
+             WHERE order_id = $1 AND id::text = $2::text
+             RETURNING is_printed`,
             [orderRow.id, targetItemId]
           );
-          if ((delRes.rowCount ?? 0) > 0) {
-            hasOrderModifications = true;
+          if (delRes.rows.some((r) => Boolean(r.is_printed))) {
+            hasPrintedItemChanges = true;
           }
         } else {
-          const prevRes = await client.query<{ quantity: number; note: string | null }>(
-            `SELECT quantity, note FROM order_items WHERE order_id = $1 AND id::text = $2::text`,
+          const prevRes = await client.query<{
+            menu_id: string;
+            menu_name_snapshot: string;
+            unit_price: number | string;
+            image_snapshot: string | null;
+            quantity: number | string;
+            note: string | null;
+            is_printed: boolean;
+          }>(
+            `SELECT menu_id, menu_name_snapshot, unit_price, image_snapshot, quantity, note, is_printed
+             FROM order_items
+             WHERE order_id = $1 AND id::text = $2::text`,
             [orderRow.id, targetItemId]
           );
           if (prevRes.rowCount === 0) {
@@ -1024,16 +1093,32 @@ export async function modifyOrderItems(params: {
             );
           }
 
-          const prevQty = Number(prevRes.rows[0].quantity);
-          const prevNote = (prevRes.rows[0].note ?? '').trim();
+          const prev = prevRes.rows[0];
+          const prevQty = Number(prev.quantity);
+          const prevNote = (prev.note ?? '').trim();
+          const prevIsPrinted = Boolean(prev.is_printed);
           const nextItemNote =
             upd.note !== undefined ? upd.note.trim() : prevNote;
 
-          if (qty > prevQty) {
-            hasNewAdditions = true;
+          // Penambahan jumlah murni (+) pada item yang sudah tercetak:
+          // samakan dengan alur QR pelanggan (baris lama tetap Sudah Dicetak, selisih jadi baris baru)
+          if (prevIsPrinted && qty > prevQty && nextItemNote === prevNote) {
+            ensureNextBatchForAddition();
+            await upsertUnprintedOrderItem(client, {
+              orderId: orderRow.id,
+              menuId: prev.menu_id,
+              batchNumber: nextBatchCount,
+              name: prev.menu_name_snapshot,
+              price: Number(prev.unit_price),
+              quantity: qty - prevQty,
+              image: prev.image_snapshot ?? '',
+              note: '',
+            });
+            continue;
           }
-          if (qty !== prevQty || nextItemNote !== prevNote) {
-            hasOrderModifications = true;
+
+          if (prevIsPrinted && (qty !== prevQty || nextItemNote !== prevNote)) {
+            hasPrintedItemChanges = true;
           }
 
           await client.query(
@@ -1048,19 +1133,18 @@ export async function modifyOrderItems(params: {
       }
     }
 
-    // Jika ada perubahan item (edit jumlah/catatan/hapus menu), tandai ulang seluruh item
-    // agar tiket pengganti yang dicetak memuat daftar menu terbaru secara utuh
-    if (hasOrderModifications) {
+    // Reset cetak ulang penuh HANYA jika item yang sudah pernah dicetak dikurangi, dihapus, atau diubah catatannya
+    if (hasPrintedItemChanges) {
       await client.query(
         `UPDATE order_items
          SET is_printed = FALSE
          WHERE order_id = $1`,
         [orderRow.id]
       );
+      nextBatchCount = orderRow.batch_count;
     }
 
     // 3. Tambah menu baru ke pesanan aktif
-    let nextBatchCount = orderRow.batch_count;
     if (Array.isArray(params.addItems) && params.addItems.length > 0) {
       const menuIds = [...new Set(params.addItems.map((i) => i.menuId))];
       const menuRes = await client.query<{
@@ -1078,9 +1162,7 @@ export async function modifyOrderItems(params: {
       );
       const menuMap = new Map(menuRes.rows.map((m) => [m.id, m]));
 
-      if (orderRow.is_printed && !hasOrderModifications) {
-        nextBatchCount = orderRow.batch_count + 1;
-      }
+      ensureNextBatchForAddition();
 
       for (const addItem of params.addItems) {
         const m = menuMap.get(addItem.menuId);
@@ -1091,7 +1173,6 @@ export async function modifyOrderItems(params: {
           );
         }
         const qty = Math.max(1, Math.floor(Number(addItem.quantity) || 1));
-        hasNewAdditions = true;
 
         await upsertUnprintedOrderItem(client, {
           orderId: orderRow.id,
@@ -1107,8 +1188,13 @@ export async function modifyOrderItems(params: {
     }
 
     // 4. Pastikan minimal masih ada 1 item tersisa di dalam pesanan
-    const countRes = await client.query<{ cnt: string; total: string }>(
+    const countRes = await client.query<{
+      cnt: string;
+      unprinted_cnt: string;
+      total: string;
+    }>(
       `SELECT COUNT(*)::text AS cnt,
+              COUNT(*) FILTER (WHERE is_printed = FALSE)::text AS unprinted_cnt,
               COALESCE(SUM(unit_price * quantity), 0)::text AS total
        FROM order_items
        WHERE order_id = $1`,
@@ -1127,8 +1213,7 @@ export async function modifyOrderItems(params: {
     const newTotal = Number(countRes.rows[0]?.total || '0');
     const nextNote =
       params.note !== undefined ? params.note.trim() : orderRow.note;
-    const nextIsPrinted =
-      hasNewAdditions || hasOrderModifications ? false : orderRow.is_printed;
+    const nextIsPrinted = Number(countRes.rows[0]?.unprinted_cnt || '0') === 0;
 
     const updatedOrderRes = await client.query<OrderRow>(
       `UPDATE orders
@@ -1157,7 +1242,15 @@ export async function modifyOrderItems(params: {
 
     return {
       order: hydrateOrder(updatedOrderRes.rows[0], allItemRows),
-      table: tableRes.rows[0] ? mapTableRowToDto(tableRes.rows[0]) : undefined,
+      table: tableRes.rows[0]
+        ? mapTableRowToDto({
+            ...tableRes.rows[0],
+            active_order_number:
+              tableRes.rows[0].active_order_id === updatedOrderRes.rows[0].id
+                ? updatedOrderRes.rows[0].order_number
+                : undefined,
+          })
+        : undefined,
     };
   });
 }

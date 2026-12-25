@@ -395,7 +395,7 @@ export const CreateCashierOrderModal: React.FC<CreateCashierOrderModalProps> = (
                 </select>
                 {selectedTableObj?.status === 'Sedang digunakan' && (
                   <p className="mt-1.5 rounded-lg bg-[#FDF5EA] border border-[#F0DFCA] px-2.5 py-1.5 text-[11px] text-[#784A0A]">
-                    Meja {selectedTableObj.number} sedang memiliki nota aktif ({selectedTableObj.activeOrderId}). Item baru akan otomatis digabungkan ke nota tersebut.
+                    Meja {selectedTableObj.number} sedang memiliki nota aktif ({selectedTableObj.activeOrderNumber || selectedTableObj.activeOrderId}). Item baru akan otomatis digabungkan ke nota tersebut.
                   </p>
                 )}
               </div>
@@ -678,7 +678,7 @@ export const AddOrderItemsModal: React.FC<AddOrderItemsModalProps> = ({
         <div className="flex items-center justify-between border-b border-[#EDE3D6] bg-[#FAF5EE] px-6 py-4">
           <div>
             <h2 className="text-base font-extrabold text-[#2D1B0E]">
-              Tambah Menu ke Meja {order.tableNumber} ({order.id})
+              Tambah Menu ke Meja {order.tableNumber} (No. Pesanan {order.orderNumber || order.id})
             </h2>
             <p className="text-xs text-[#7D6652]">
               Pilih menu tambahan yang dipesan oleh pelanggan.
@@ -879,7 +879,7 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({
           </div>
           <div className="flex-1">
             <h2 className="text-base font-extrabold text-[#2D1B0E]">
-              Batalkan Pesanan {order.id}?
+              Batalkan Pesanan No. {order.orderNumber || order.id}?
             </h2>
             <p className="mt-1 text-xs text-[#7D6652] leading-relaxed">
               Pesanan pada <strong>Meja {order.tableNumber}</strong> senilai{' '}

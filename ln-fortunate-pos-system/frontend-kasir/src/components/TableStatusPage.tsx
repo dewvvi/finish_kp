@@ -204,19 +204,17 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
                   type="button"
                   aria-pressed={isActive}
                   onClick={() => setFloorFilter(option.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap tabular-nums ${
-                    isActive
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap tabular-nums ${isActive
                       ? 'bg-white text-[#2D1B0E] shadow-xs'
                       : 'text-[#6D5540] hover:bg-white/60 hover:text-[#2D1B0E]'
-                  }`}
+                    }`}
                 >
                   <span>{option.label}</span>
                   <span
-                    className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
-                      isActive
+                    className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${isActive
                         ? 'bg-[#EFE3D3] text-[#5C381E]'
                         : 'bg-[#E9DDCE] text-[#7D6652]'
-                    }`}
+                      }`}
                   >
                     {option.count}
                   </span>
@@ -323,10 +321,10 @@ export const TableStatusPage: React.FC<TableStatusPageProps> = ({
 
                 {isOccupied && (
                   <div className="space-y-2">
-                    <div className="text-[11px] text-[#7D6652] font-code truncate">
-                      Order{' '}
-                      <strong className="text-[#2D1B0E]">
-                        {table.activeOrderId || '-'}
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#7D6652]">
+                      <span>No. Pesanan</span>
+                      <strong className="font-bold font-code text-[#2D1B0E] tabular-nums">
+                        {table.activeOrderNumber || table.activeOrderId || '-'}
                       </strong>
                     </div>
                     {table.activeOrderId && (

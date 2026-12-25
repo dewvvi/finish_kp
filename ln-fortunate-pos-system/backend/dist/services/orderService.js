@@ -1,5 +1,5 @@
 import { pool, withTransaction } from '../db/pool.js';
-import { formatWibDateStamp, formatWibTime, generateSecureToken, normalizeTableNumber, timingSafeEqualString, toTableCode, } from '../utils/crypto.js';
+import { formatOrderNumber, formatWibDateStamp, formatWibTime, formatWibYear, generateSecureToken, normalizeTableNumber, timingSafeEqualString, toTableCode, } from '../utils/crypto.js';
 import { mapTableRowToDto } from './tableService.js';
 function normalizeCustomerPhone(raw) {
     const trimmed = (raw ?? '').trim();
@@ -47,6 +47,9 @@ function hydrateOrder(row, itemRows) {
     }));
     return {
         id: row.id,
+        orderYear: row.order_year ?? undefined,
+        orderYearSeq: row.order_year_seq ?? undefined,
+        orderNumber: row.order_number || row.id,
         tableNumber: row.table_number,
         tableCode: toTableCode(row.table_number),
         customerName: row.customer_name ?? undefined,
@@ -350,6 +353,15 @@ export async function submitCustomerOrder(params) {
             if (!phoneCheck.valid) {
                 throw Object.assign(new Error('Nomor telepon wajib diisi (format +62, 9–13 digit).'), { statusCode: 400 });
             }
+            const orderYear = formatWibYear(now);
+            const counterRes = await client.query(`INSERT INTO order_counters (order_year, last_seq, updated_at)
+         VALUES ($1, 1, NOW())
+         ON CONFLICT (order_year) DO UPDATE
+         SET last_seq = order_counters.last_seq + 1,
+             updated_at = NOW()
+         RETURNING last_seq`, [orderYear]);
+            const orderYearSeq = Number(counterRes.rows[0]?.last_seq || 1);
+            const orderNumber = formatOrderNumber(orderYearSeq);
             const dateStamp = formatWibDateStamp(now);
             const seqRes = await client.query(`SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`);
             const seqPad = String(Number(seqRes.rows[0]?.nextval || '1')).padStart(3, '0');
@@ -357,11 +369,14 @@ export async function submitCustomerOrder(params) {
             const sessionToken = generateSecureToken(24);
             const initialTotal = validatedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
             const insertedOrderRes = await client.query(`INSERT INTO orders
-     (id, table_id, table_number, session_token, customer_name, customer_phone, status, note,
+     (id, order_year, order_year_seq, order_number, table_id, table_number, session_token, customer_name, customer_phone, status, note,
       subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
-    VALUES ($1, $2, $3, $4, $5, $6, 'Diproses', $7, $8, 0, $8, 1, FALSE, $9)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Diproses', $10, $11, 0, $11, 1, FALSE, $12)
     RETURNING *`, [
                 newOrderId,
+                orderYear,
+                orderYearSeq,
+                orderNumber,
                 tableRow.id,
                 tableRow.table_number,
                 sessionToken,
@@ -398,7 +413,12 @@ export async function submitCustomerOrder(params) {
        ORDER BY batch_number ASC, created_at ASC, id ASC`, [orderRow.id]);
         return {
             order: hydrateOrder(orderRow, allItemRows),
-            table: mapTableRowToDto(updatedTableRes.rows[0]),
+            table: mapTableRowToDto({
+                ...updatedTableRes.rows[0],
+                active_order_number: updatedTableRes.rows[0].active_order_id === orderRow.id
+                    ? orderRow.order_number
+                    : null,
+            }),
             sessionToken: orderRow.session_token,
             isNewOrder,
         };
@@ -535,6 +555,15 @@ export async function createCashierOrder(params) {
             if (!phoneCheck.valid) {
                 throw Object.assign(new Error('Nomor telepon wajib diisi (format +62, 9–13 digit).'), { statusCode: 400 });
             }
+            const orderYear = formatWibYear(now);
+            const counterRes = await client.query(`INSERT INTO order_counters (order_year, last_seq, updated_at)
+         VALUES ($1, 1, NOW())
+         ON CONFLICT (order_year) DO UPDATE
+         SET last_seq = order_counters.last_seq + 1,
+             updated_at = NOW()
+         RETURNING last_seq`, [orderYear]);
+            const orderYearSeq = Number(counterRes.rows[0]?.last_seq || 1);
+            const orderNumber = formatOrderNumber(orderYearSeq);
             const dateStamp = formatWibDateStamp(now);
             const seqRes = await client.query(`SELECT nextval(pg_get_serial_sequence('orders', 'order_seq'))::text AS nextval`);
             const seqPad = String(Number(seqRes.rows[0]?.nextval || '1')).padStart(3, '0');
@@ -542,11 +571,14 @@ export async function createCashierOrder(params) {
             const sessionToken = generateSecureToken(24);
             const initialTotal = validatedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
             const insertedOrderRes = await client.query(`INSERT INTO orders
-     (id, table_id, table_number, session_token, customer_name, customer_phone, status, note,
+     (id, order_year, order_year_seq, order_number, table_id, table_number, session_token, customer_name, customer_phone, status, note,
       subtotal, tax_amount, total_amount, batch_count, is_printed, created_at_label)
-    VALUES ($1, $2, $3, $4, $5, $6, 'Diproses', $7, $8, 0, $8, 1, FALSE, $9)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Diproses', $10, $11, 0, $11, 1, FALSE, $12)
     RETURNING *`, [
                 newOrderId,
+                orderYear,
+                orderYearSeq,
+                orderNumber,
                 tableRow.id,
                 tableRow.table_number,
                 sessionToken,
@@ -712,7 +744,14 @@ export async function modifyOrderItems(params) {
         const tableRes = await client.query(`SELECT * FROM tables WHERE id = $1 LIMIT 1`, [orderRow.table_id]);
         return {
             order: hydrateOrder(updatedOrderRes.rows[0], allItemRows),
-            table: tableRes.rows[0] ? mapTableRowToDto(tableRes.rows[0]) : undefined,
+            table: tableRes.rows[0]
+                ? mapTableRowToDto({
+                    ...tableRes.rows[0],
+                    active_order_number: tableRes.rows[0].active_order_id === updatedOrderRes.rows[0].id
+                        ? updatedOrderRes.rows[0].order_number
+                        : undefined,
+                })
+                : undefined,
         };
     });
 }

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Order } from '../types/pos';
+import { formatOrderDateTimeWib } from '../utils/format';
 
 interface IncomingOrdersPageProps {
   orders: Order[];
@@ -267,15 +268,18 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                         Meja {order.tableNumber}
                       </h2>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <span className="text-[13px] font-extrabold text-[#2D1B0E] font-code">
-                          {order.id}
+                      <span className="text-[11px] font-semibold text-[#7D6652]">
+                        No. Pesanan
+                      </span>
+                      <span className="text-[13px] font-extrabold text-[#2D1B0E] font-code tabular-nums">
+                        {order.orderNumber || order.id}
+                      </span>
+                      {hasAdditionalUnprinted && (
+                        <span className="rounded-md bg-[#FBE0AD] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[#5C3A05]">
+                          + Pesanan Tambahan
                         </span>
-                        {hasAdditionalUnprinted && (
-                          <span className="rounded-md bg-[#FBE0AD] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[#5C3A05]">
-                            + Pesanan Tambahan
-                          </span>
-                        )}
-                      </div>
+                      )}
+                    </div>
                       {(order.customerName || order.customerPhone) && (
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#5C4938]">
                           {order.customerName && (
@@ -299,7 +303,7 @@ export const IncomingOrdersPage: React.FC<IncomingOrdersPageProps> = ({
                   <div className="flex flex-col items-end gap-1.5 shrink-0">
                     <div className="flex items-center gap-1.5 text-xs font-medium text-[#5C4938] tabular-nums whitespace-nowrap pt-0.5">
                       <Clock className="w-3.5 h-3.5 text-[#7D6652]" />
-                      <span>{order.createdAtLabel}</span>
+                      <span>{formatOrderDateTimeWib(order.createdAtIso, order.createdAtLabel)}</span>
                     </div>
 
                     <span

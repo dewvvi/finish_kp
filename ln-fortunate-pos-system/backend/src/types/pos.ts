@@ -34,7 +34,10 @@ export interface OrderItem {
 }
 
 export interface Order {
-  id: string; // e.g. "#LN-261126-001"
+  id: string; 
+  orderYear?: number;
+  orderYearSeq?: number;
+  orderNumber?: string; // e.g. "00001"
   tableNumber: string; // e.g. "05"
   tableCode?: string; // e.g. "M05"
   customerName?: string;
@@ -62,6 +65,7 @@ export interface TableInfo {
   capacity: number;
   status: TableStatus;
   activeOrderId?: string;
+  activeOrderNumber?: string; // e.g. "00001"
   cleaningSince?: string; // e.g. "09:45"
   isActive?: boolean;
   qrToken?: string;

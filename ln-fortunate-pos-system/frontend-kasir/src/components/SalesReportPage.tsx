@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../services/api';
 import { formatRupiah } from '../utils/format';
+import { exportSalesReportToExcel } from '../utils/exportSalesReportExcel';
 
 interface TableMenuBreakdownItem {
   menuName: string;
@@ -133,26 +134,12 @@ function formatCurrentWibTimestamp(): string {
   return `${datePart}, pukul ${timePart} WIB`;
 }
 
-function escapeCsvCell(value: string | number): string {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? String(value) : '0';
-  }
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  if (/[",\r\n]/.test(safe)) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
-}
-
-function toCsvLine(cells: Array<string | number>): string {
-  return cells.map(escapeCsvCell).join(',');
-}
-
 export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
   const wib = useMemo(() => getWibContext(), []);
 
   const [startDate, setStartDate] = useState<string>(wib.today);
   const [endDate, setEndDate] = useState<string>(wib.today);
+  const [exportingExcel, setExportingExcel] = useState<boolean>(false);
 
   const [report, setReport] = useState<SalesReportResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -287,130 +274,34 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
       ? formatReadableDate(startDate)
       : `${formatReadableDate(startDate)} – ${formatReadableDate(endDate)}`;
 
-  const handleDownloadCsv = () => {
-    if (!report) return;
+  const handleDownloadExcel = async () => {
+    if (!report || exportingExcel) return;
 
-    const periodStart = report.period.startDate;
-    const periodEnd = report.period.endDate;
-    const exportPeriodLabel =
-      periodStart === periodEnd
-        ? formatReadableDate(periodStart)
-        : `${formatReadableDate(periodStart)} - ${formatReadableDate(periodEnd)}`;
+    setExportingExcel(true);
+    try {
+      const periodStart = report.period.startDate;
+      const periodEnd = report.period.endDate;
+      const exportPeriodLabel =
+        periodStart === periodEnd
+          ? formatReadableDate(periodStart)
+          : `${formatReadableDate(periodStart)} - ${formatReadableDate(periodEnd)}`;
 
-    const lines: string[] = [
-      toCsvLine(['Laporan Penjualan - Fortunate Coffee (Loving Nature)']),
-      toCsvLine(['Periode', exportPeriodLabel]),
-      toCsvLine(['Tanggal Awal', periodStart]),
-      toCsvLine(['Tanggal Akhir', periodEnd]),
-      toCsvLine(['Diunduh Pada', formatCurrentWibTimestamp()]),
-      toCsvLine(['Catatan', 'Hanya menghitung transaksi berstatus Selesai (Lunas)']),
-      '',
-      toCsvLine(['1. Rekap Pesanan & Pendapatan Per Meja']),
-    ];
-
-    if (report.totals.totalOrders === 0) {
-      lines.push(toCsvLine(['Belum ada transaksi selesai/lunas pada periode ini.']));
-    } else {
-      lines.push(
-        toCsvLine(['Kode Meja', 'Meja', 'Jumlah Pesanan', 'Total Pendapatan (Rp)'])
+      await exportSalesReportToExcel({
+        report,
+        displayedTables,
+        soldMenus,
+        periodLabel: exportPeriodLabel,
+        downloadedAtLabel: formatCurrentWibTimestamp(),
+      });
+    } catch (err) {
+      alert(
+        err instanceof Error
+          ? `Gagal menyiapkan file Excel: ${err.message}`
+          : 'Gagal menyiapkan file Excel. Silakan coba lagi.'
       );
-      for (const row of displayedTables) {
-        lines.push(
-          toCsvLine([
-            row.tableCode,
-            `Meja ${row.tableNumber}`,
-            row.orderCount,
-            row.revenue,
-          ])
-        );
-      }
-      lines.push(
-        toCsvLine([
-          'TOTAL',
-          'Total Keseluruhan',
-          report.totals.totalOrders,
-          report.totals.totalRevenue,
-        ])
-      );
+    } finally {
+      setExportingExcel(false);
     }
-
-    lines.push('');
-    lines.push(toCsvLine(['2. Rincian Menu Terjual Per Meja']));
-    const tablesWithOrders = report.byTable.filter(
-      (row) => row.orderCount > 0 && row.menuBreakdown.length > 0
-    );
-    if (tablesWithOrders.length === 0) {
-      lines.push(toCsvLine(['Belum ada rincian menu terjual pada periode ini.']));
-    } else {
-      lines.push(
-        toCsvLine(['Kode Meja', 'Meja', 'Nama Menu', 'Jumlah (Porsi)', 'Pendapatan (Rp)'])
-      );
-      for (const row of tablesWithOrders) {
-        for (const item of row.menuBreakdown) {
-          lines.push(
-            toCsvLine([
-              row.tableCode,
-              `Meja ${row.tableNumber}`,
-              item.menuName,
-              item.quantity,
-              item.revenue,
-            ])
-          );
-        }
-      }
-    }
-
-    lines.push('');
-    lines.push(toCsvLine(['3. Ringkasan Menu Terjual (Urut Terbanyak Dipesan)']));
-    if (soldMenus.length === 0) {
-      lines.push(toCsvLine(['Belum ada menu terjual pada periode ini.']));
-    } else {
-      lines.push(
-        toCsvLine([
-          'Peringkat',
-          'Nama Menu',
-          'Kategori',
-          'Jumlah Dipesan (Porsi)',
-          'Total Pendapatan (Rp)',
-        ])
-      );
-      for (const menu of soldMenus) {
-        lines.push(
-          toCsvLine([
-            menu.rank,
-            menu.name,
-            menu.category,
-            menu.totalQty,
-            menu.totalRevenue,
-          ])
-        );
-      }
-      lines.push(
-        toCsvLine([
-          'TOTAL',
-          'Total Keseluruhan',
-          '',
-          report.totals.totalItemsSold,
-          report.totals.totalRevenue,
-        ])
-      );
-    }
-
-    const csvContent = `\uFEFF${lines.join('\r\n')}`;
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const filename =
-      periodStart === periodEnd
-        ? `laporan-penjualan-${periodStart}.csv`
-        : `laporan-penjualan-${periodStart}_sd_${periodEnd}.csv`;
-
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -429,12 +320,12 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={handleDownloadCsv}
-            disabled={loading || !report}
+            onClick={handleDownloadExcel}
+            disabled={loading || !report || exportingExcel}
             className="inline-flex items-center justify-center gap-2 rounded-full bg-[#6B4226] px-5 py-2.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#56331B] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-4 h-4" />
-            <span>Unduh CSV</span>
+            <span>{exportingExcel ? 'Menyiapkan...' : 'Unduh Excel'}</span>
           </button>
 
           <button
@@ -444,7 +335,7 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
             className="inline-flex items-center justify-center gap-2 rounded-full border border-[#DFD2C3] bg-white px-5 py-2.5 text-xs font-bold text-[#3D2514] shadow-2xs transition hover:bg-[#F7EBDD] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Printer className="w-4 h-4 text-[#6B4226]" />
-            <span>Cetak Laporan</span>
+            <span>Cetak</span>
           </button>
         </div>
       </div>
@@ -495,8 +386,8 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                 value={selectedQuickMonth}
                 onChange={(e) => handleQuickMonthChange(e.target.value)}
                 className={`appearance-none rounded-full pl-4 pr-9 py-2 text-xs font-bold transition cursor-pointer outline-hidden ${selectedQuickMonth !== ''
-                    ? 'bg-[#6B4226] text-white shadow-xs'
-                    : 'border border-[#DFD2C3] bg-[#FAF4EC] text-[#3D2514] hover:bg-[#F0E4D4]'
+                  ? 'bg-[#6B4226] text-white shadow-xs'
+                  : 'border border-[#DFD2C3] bg-[#FAF4EC] text-[#3D2514] hover:bg-[#F0E4D4]'
                   }`}
               >
                 <option value="" className="bg-white text-[#3D2514]">
@@ -534,8 +425,8 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                   : `Tampilkan laporan tahun ${wib.currentYear}`
               }
               className={`rounded-full px-4 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap ${isYearSelected
-                  ? 'bg-[#6B4226] text-white shadow-xs'
-                  : 'border border-[#DFD2C3] bg-[#FAF4EC] text-[#3D2514] hover:bg-[#F0E4D4]'
+                ? 'bg-[#6B4226] text-white shadow-xs'
+                : 'border border-[#DFD2C3] bg-[#FAF4EC] text-[#3D2514] hover:bg-[#F0E4D4]'
                 }`}
             >
               Tahun Ini
@@ -673,8 +564,8 @@ export const SalesReportPage: React.FC<SalesReportPageProps> = ({ token }) => {
                                 hasOrders && toggleExpandTable(row.tableNumber)
                               }
                               className={`transition break-inside-avoid ${hasOrders
-                                  ? 'hover:bg-[#FAF4EC] cursor-pointer'
-                                  : 'bg-[#FCF9F5]/60 text-[#9C8B7A]'
+                                ? 'hover:bg-[#FAF4EC] cursor-pointer'
+                                : 'bg-[#FCF9F5]/60 text-[#9C8B7A]'
                                 }`}
                             >
                               <td

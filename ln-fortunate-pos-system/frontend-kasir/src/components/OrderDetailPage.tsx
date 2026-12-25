@@ -24,7 +24,7 @@ import type {
   PaymentMethod,
 } from '../types/pos';
 import { resolveMediaUrl } from '../services/api';
-import { formatRupiah } from '../utils/format';
+import { formatOrderDateTimeWib, formatRupiah } from '../utils/format';
 import { AddOrderItemsModal, CancelOrderModal } from './OrderModals';
 
 interface OrderDetailPageProps {
@@ -172,7 +172,9 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
           </span>
         </button>
         <span className="text-[#B8A592] text-sm">/</span>
-        <span className="text-xs font-semibold text-[#7D6652] font-code">{order.id}</span>
+        <span className="text-xs font-semibold text-[#7D6652] font-code tabular-nums">
+          No. Pesanan {order.orderNumber || order.id}
+        </span>
       </div>
 
       {/* Main 2-Column Split */}
@@ -185,10 +187,17 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
               <h1 className="text-2xl font-extrabold text-[#2D1B0E]">
                 Meja {order.tableNumber}
               </h1>
-              <p className="mt-1 text-xs text-[#7D6652]">
-                Kode Pemesanan:{' '}
-                <strong className="font-bold text-[#2D1B0E] font-code">{order.id}</strong>
+              <p className="mt-1 flex items-center gap-2 text-xs text-[#7D6652]">
+              <span>No. Pesanan</span>
+              <strong className="font-bold text-[#2D1B0E] font-code tabular-nums">
+                {order.orderNumber || order.id}
+              </strong>
+            </p>
+            {isDone && (
+              <p className="mt-0.5 text-xs text-[#7D6652] tabular-nums">
+                Waktu Pesan: {formatOrderDateTimeWib(order.createdAtIso, order.createdAtLabel)}
               </p>
+            )}
               {(order.customerName || order.customerPhone) && (
                 <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#7D6652]">
                   {order.customerName && (
@@ -228,12 +237,12 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
               {isDone ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#16793E] px-3.5 py-1.5 text-xs font-bold text-white tabular-nums">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Selesai • {order.paidAtLabel || order.createdAtLabel}</span>
+                  <span>Selesai • {order.paidAtLabel || formatOrderDateTimeWib(order.createdAtIso, order.createdAtLabel)}</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EDD39B] bg-[#FDF1D6] px-3.5 py-1.5 text-xs font-bold text-[#784A0A] tabular-nums">
                   <Clock className="w-3.5 h-3.5" />
-                  <span>{order.createdAtLabel}</span>
+                 <span>{formatOrderDateTimeWib(order.createdAtIso, order.createdAtLabel)}</span>
                 </span>
               )}
             </div>

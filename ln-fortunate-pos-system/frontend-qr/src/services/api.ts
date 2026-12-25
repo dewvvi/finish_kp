@@ -64,6 +64,7 @@ export function getCategoryEmoji(categoryName: string): string {
 
 export interface BackendOrderDTO {
   id: string;
+  orderNumber?: string;
   tableNumber: string;
   tableCode?: string;
   customerName?: string;
@@ -138,7 +139,7 @@ export function mapBackendOrderToReceipt(
   });
 
   return {
-    orderNumber: order.id,
+    orderNumber: order.orderNumber || order.id,
     tableNumber: order.tableNumber,
     customerName: order.customerName,
     customerPhone: order.customerPhone,

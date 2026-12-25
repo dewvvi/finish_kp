@@ -96,3 +96,16 @@ export function formatWibDateStamp(date = new Date()): string {
   const dd = parts.find((p) => p.type === 'day')?.value ?? '01';
   return `${yy}${mm}${dd}`;
 }
+
+export function formatWibYear(date = new Date()): number {
+  const yearStr = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+  }).format(date);
+  return Number(yearStr);
+}
+
+export function formatOrderNumber(seq: number): string {
+  const safeSeq = Math.max(1, Math.floor(seq));
+  return String(safeSeq).padStart(5, '0');
+}
