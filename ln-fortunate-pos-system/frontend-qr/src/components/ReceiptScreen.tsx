@@ -35,7 +35,7 @@ export const ReceiptScreen: React.FC<ReceiptScreenProps> = ({
       const headerHeight = 250; // Tree emblem + brand + status pill
       const metaHeight = 134; // 3 metadata rows + divider + spacing
       const footerHeight = receipt.isAdditionalOrder ? 236 : 180; // Dashed divider + totals + cashier notice + bottom padding
-      const cardHeight = headerHeight + metaHeight + itemsBlockHeight + footerHeight;
+      const cardHeight = headerHeight + metaHeight + (receipt.customerName?.trim() ? 32 : 0) + itemsBlockHeight + footerHeight;
 
       const width = cardWidth + cardMargin * 2;
       const height = cardHeight + cardMargin * 2;
@@ -169,6 +169,10 @@ export const ReceiptScreen: React.FC<ReceiptScreenProps> = ({
 
         drawMetaRow('No. Pesanan', receipt.orderNumber);
         drawMetaRow('Meja', receipt.tableNumber);
+        const receiptCustomerName = receipt.customerName?.trim();
+        if (receiptCustomerName) {
+          drawMetaRow('Pemesan', receiptCustomerName);
+        }
         drawMetaRow('Waktu', receipt.createdAt, false);
 
         // Divider
@@ -372,6 +376,14 @@ export const ReceiptScreen: React.FC<ReceiptScreenProps> = ({
                 <span>Meja</span>
                 <span className="font-bold text-[#3D271D]">{receipt.tableNumber}</span>
               </div>
+              {receipt.customerName?.trim() && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="shrink-0">Pemesan</span>
+                  <span className="font-bold text-[#3D271D] text-right break-words">
+                    {receipt.customerName.trim()}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <span>Waktu</span>
                 <span className="font-medium text-[#3D271D]">{receipt.createdAt}</span>
